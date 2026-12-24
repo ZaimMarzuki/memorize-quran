@@ -1,0 +1,213 @@
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use quran_player::mpv::{Format, Lib, Mpv, MpvEvent, PropValue, load_lib};
+use quran_player::surahs::VideoLibrary;
+
+/// libmpv/FFmpeg keep process-global log state, so several mpv cores running at
+/// once can leak FFmpeg trace lines to stderr. Serialize the tests so only one
+/// mpv instance is alive at a time.
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn serialize() -> MutexGuard<'static, ()> {
+    TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn video_001() -> PathBuf {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("Al-Quran");
+    VideoLibrary::scan(&folder)
+        .expect("folder Al-Quran harus bisa di-scan")
+        .get(1)
+        .expect("video surah 001 harus ditemukan")
+        .path
+        .clone()
+}
+
+fn mpv_offline() -> (Arc<Lib>, Mpv) {
+    let lib = load_lib().expect("libmpv-2.dll harus bisa dimuat");
+    let mpv = Mpv::new_with(lib.clone(), &[("vo", "null"), ("ao", "null")])
+        .expect("instance mpv offline harus bisa dibuat");
+    (lib, mpv)
+}
+
+fn load_video_001(mpv: &Mpv) {
+    let path = video_001();
+    let path = path.to_str().expect("path video 001 harus UTF-8");
+    mpv.command(&["loadfile", path, "replace"])
+        .expect("perintah loadfile harus diterima");
+}
+
+fn quit_and_destroy(mpv: &Mpv) {
+    let _ = mpv.command(&["quit"]);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if matches!(mpv.wait_event(0.1), MpvEvent::Shutdown) {
+            break;
+        }
+    }
+    mpv.destroy();
+}
+
+#[test]
+fn loads_file_and_reports_duration() {
+    let _guard = serialize();
+    let (_lib, mpv) = mpv_offline();
+    mpv.observe_property(1, "duration", Format::Double)
+        .expect("observe duration harus berhasil");
+    load_video_001(&mpv);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut duration = None;
+    while Instant::now() < deadline {
+        if let MpvEvent::PropertyChange {
+            id: 1,
+            name,
+            value: PropValue::Double(value),
+        } = mpv.wait_event(0.1)
+            && name == "duration"
+            && (61.0..=64.0).contains(&value)
+        {
+            duration = Some(value);
+            break;
+        }
+    }
+    quit_and_destroy(&mpv);
+
+    let duration =
+        duration.expect("tidak ada PropertyChange duration dalam 61.0..=64.0 dalam 10 detik");
+    assert!((61.0..=64.0).contains(&duration));
+}
+
+#[test]
+fn seek_exact_lands_on_target_time() {
+    let _guard = serialize();
+    let (_lib, mpv) = mpv_offline();
+    load_video_001(&mpv);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if mpv.get_property_f64("time-pos").is_ok_and(|pos| pos > 0.5) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        Instant::now() < deadline,
+        "time-pos tidak melewati 0.5 dalam 10 detik"
+    );
+
+    mpv.command(&["seek", "30", "absolute", "exact"])
+        .expect("perintah seek harus diterima");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut landed = None;
+    while Instant::now() < deadline {
+        if let Ok(pos) = mpv.get_property_f64("time-pos")
+            && (29.5..=30.5).contains(&pos)
+        {
+            landed = Some(pos);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    quit_and_destroy(&mpv);
+
+    let pos = landed.expect("time-pos tidak mendarat di 29.5..=30.5 dalam 3 detik setelah seek");
+    assert!((29.5..=30.5).contains(&pos));
+}
+
+#[test]
+fn property_change_events_are_delivered() {
+    let _guard = serialize();
+    let (_lib, mpv) = mpv_offline();
+    mpv.observe_property(1, "time-pos", Format::Double)
+        .expect("observe time-pos harus berhasil");
+    load_video_001(&mpv);
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut values: Vec<f64> = Vec::new();
+    while Instant::now() < deadline && values.len() < 2 {
+        if let MpvEvent::PropertyChange {
+            id: 1,
+            name,
+            value: PropValue::Double(value),
+        } = mpv.wait_event(0.1)
+            && name == "time-pos"
+            && values.last().is_none_or(|last| value > *last)
+        {
+            values.push(value);
+        }
+    }
+    quit_and_destroy(&mpv);
+
+    assert!(
+        values.len() >= 2,
+        "butuh >= 2 PropertyChange time-pos yang naik dalam 3 detik, dapat {values:?}"
+    );
+    assert!(values[1] > values[0]);
+}
+
+#[test]
+fn ab_loop_properties_can_be_set_and_cleared() {
+    let _guard = serialize();
+    let (_lib, mpv) = mpv_offline();
+
+    mpv.set_property_string("ab-loop-a", "1.000")
+        .expect("set ab-loop-a harus berhasil");
+    mpv.set_property_string("ab-loop-b", "2.000")
+        .expect("set ab-loop-b harus berhasil");
+    mpv.set_property_string("ab-loop-count", "2")
+        .expect("set ab-loop-count harus berhasil");
+
+    let a = mpv
+        .get_property_string("ab-loop-a")
+        .expect("get ab-loop-a harus berhasil");
+    let a: f64 = a.parse().expect("ab-loop-a harus berupa angka");
+    assert!((a - 1.0).abs() < 1e-3, "ab-loop-a ≈ 1.0, dapat {a}");
+
+    mpv.set_property_string("ab-loop-a", "no")
+        .expect("hapus ab-loop-a harus berhasil");
+    mpv.set_property_string("ab-loop-b", "no")
+        .expect("hapus ab-loop-b harus berhasil");
+    mpv.set_property_string("ab-loop-count", "inf")
+        .expect("reset ab-loop-count harus berhasil");
+
+    assert_eq!(
+        mpv.get_property_string("ab-loop-a")
+            .expect("get ab-loop-a harus berhasil"),
+        "no"
+    );
+    assert_eq!(
+        mpv.get_property_string("ab-loop-b")
+            .expect("get ab-loop-b harus berhasil"),
+        "no"
+    );
+
+    quit_and_destroy(&mpv);
+}
+
+#[test]
+fn loading_missing_file_reports_error_event() {
+    let _guard = serialize();
+    let (_lib, mpv) = mpv_offline();
+    mpv.command(&["loadfile", "Z:/tidak/ada.mp4", "replace"])
+        .expect("perintah loadfile harus diterima");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut error = None;
+    while Instant::now() < deadline {
+        if let MpvEvent::EndFile { error: message, .. } = mpv.wait_event(0.1)
+            && !message.is_empty()
+        {
+            error = Some(message);
+            break;
+        }
+    }
+    quit_and_destroy(&mpv);
+
+    let message = error.expect("tidak ada EndFile dengan error dalam 5 detik");
+    assert!(!message.is_empty());
+}

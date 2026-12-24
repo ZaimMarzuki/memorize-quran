@@ -1,4 +1,5 @@
 pub mod app;
+pub mod mpv;
 pub mod paths;
 pub mod surahs;
 
