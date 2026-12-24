@@ -1,7 +1,9 @@
 pub mod app;
+pub mod looping;
 pub mod mpv;
 pub mod paths;
 pub mod surahs;
+pub mod tags;
 
 use eframe::egui;
 
