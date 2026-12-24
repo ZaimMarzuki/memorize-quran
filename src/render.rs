@@ -71,6 +71,10 @@ impl VideoRender {
                 Ok(target) => self.target = Some(target),
                 Err(err) => {
                     eprintln!("gagal membuat target render video: {err}");
+                    // Keep the disable/enable pairing intact for egui's scissoring.
+                    unsafe {
+                        gl.enable(glow::SCISSOR_TEST);
+                    }
                     return;
                 }
             }
