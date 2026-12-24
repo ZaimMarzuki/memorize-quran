@@ -1,8 +1,11 @@
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use eframe::egui;
 use quran_player::mpv::{Format, Lib, Mpv, MpvEvent, PropValue, load_lib};
+use quran_player::player::{SharedState, open_file, spawn_event_thread};
 use quran_player::surahs::VideoLibrary;
 
 /// libmpv/FFmpeg keep process-global log state, so several mpv cores running at
@@ -49,6 +52,16 @@ fn quit_and_destroy(mpv: &Mpv) {
         }
     }
     mpv.destroy();
+}
+
+/// Wait up to `timeout` for the event thread to finish after `quit`.
+fn joins_within(handle: std::thread::JoinHandle<()>, timeout: Duration) -> bool {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = handle.join();
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(timeout).is_ok()
 }
 
 #[test]
@@ -210,4 +223,95 @@ fn loading_missing_file_reports_error_event() {
 
     let message = error.expect("tidak ada EndFile dengan error dalam 5 detik");
     assert!(!message.is_empty());
+}
+
+#[test]
+fn event_thread_updates_state_and_handles_load() {
+    let _guard = serialize();
+    let (_lib, mpv) = mpv_offline();
+    let mpv = Arc::new(mpv);
+    let state: SharedState = SharedState::default();
+    let handle = spawn_event_thread(mpv.clone(), state.clone(), egui::Context::default());
+
+    open_file(&mpv, &video_001(), 0.0).expect("open_file harus berhasil");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut reached = false;
+    while Instant::now() < deadline {
+        let current = state.lock().unwrap();
+        if (61.0..=64.0).contains(&current.duration)
+            && current.file_loaded_count == 1
+            && current.time_pos > 0.5
+        {
+            reached = true;
+            break;
+        }
+        drop(current);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let _ = mpv.command(&["quit"]);
+    let joined = joins_within(handle, Duration::from_secs(3));
+    mpv.destroy();
+
+    let snapshot = state.lock().unwrap().clone();
+    assert!(
+        reached,
+        "state tidak mencapai duration 61..=64, file_loaded_count 1, time_pos > 0.5 dalam 10 detik: {snapshot:?}"
+    );
+    assert!(
+        joined,
+        "event thread tidak berhenti dalam 3 detik setelah quit: {snapshot:?}"
+    );
+    assert!(
+        (61.0..=64.0).contains(&snapshot.duration),
+        "duration di luar 61..=64: {snapshot:?}"
+    );
+    assert_eq!(snapshot.file_loaded_count, 1);
+    assert!(snapshot.time_pos > 0.5, "time_pos tidak maju: {snapshot:?}");
+}
+
+#[test]
+fn event_thread_sets_failed_on_load_error() {
+    let _guard = serialize();
+    let (_lib, mpv) = mpv_offline();
+    let mpv = Arc::new(mpv);
+    let state: SharedState = SharedState::default();
+    let handle = spawn_event_thread(mpv.clone(), state.clone(), egui::Context::default());
+
+    open_file(&mpv, Path::new("Z:/tidak/ada.mp4"), 0.0).expect("open_file harus berhasil");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut failed = false;
+    while Instant::now() < deadline {
+        let current = state.lock().unwrap();
+        if current.failed.is_some() && current.file_loaded_count == 0 {
+            failed = true;
+            break;
+        }
+        drop(current);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let _ = mpv.command(&["quit"]);
+    let joined = joins_within(handle, Duration::from_secs(3));
+    mpv.destroy();
+
+    let snapshot = state.lock().unwrap().clone();
+    assert!(
+        failed,
+        "state.failed tidak terisi dalam 5 detik: {snapshot:?}"
+    );
+    assert_eq!(snapshot.file_loaded_count, 0);
+    assert!(
+        snapshot
+            .failed
+            .as_deref()
+            .is_some_and(|msg| !msg.is_empty()),
+        "pesan error kosong: {snapshot:?}"
+    );
+    assert!(
+        joined,
+        "event thread tidak berhenti dalam 3 detik setelah quit"
+    );
 }

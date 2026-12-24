@@ -2,6 +2,8 @@ pub mod app;
 pub mod looping;
 pub mod mpv;
 pub mod paths;
+pub mod player;
+pub mod render;
 pub mod surahs;
 pub mod tags;
 
