@@ -1,5 +1,6 @@
 pub mod app;
 pub mod paths;
+pub mod surahs;
 
 use eframe::egui;
 
