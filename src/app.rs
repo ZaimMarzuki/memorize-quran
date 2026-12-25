@@ -12,11 +12,10 @@ use crate::player::{self, SharedState, spawn_event_thread};
 use crate::render::VideoRender;
 use crate::settings::{self, Settings};
 use crate::surahs::{self, SurahInfo, VideoLibrary};
-use crate::tags::TagBook;
+use crate::tags::{MAX_NOTE_LEN, Tag, TagBook, round_ms};
+use crate::timefmt::format_tag_time;
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
-/// Replaced in Task 8 by the active tag label.
-const TAG_AKTIF_LABEL: &str = "–";
 
 pub struct App {
     mpv: Option<Arc<Mpv>>,
@@ -35,7 +34,34 @@ pub struct App {
     search: String,
     pending_seek: Option<f64>,
     last_loaded_count: u32,
+    selected_tag: Option<u64>,
+    form: Option<TagForm>,
+    confirm_delete: Option<u64>,
     toast: Option<(String, Instant)>,
+}
+
+/// State of the add/edit tag form shown at the top of the tag panel.
+enum TagForm {
+    Add {
+        ayah: u16,
+        note: String,
+        start: f64,
+        error: Option<String>,
+    },
+    Edit {
+        id: u64,
+        ayah: u16,
+        note: String,
+        start: f64,
+        error: Option<String>,
+    },
+}
+
+/// What the user did with the add/edit form in this frame.
+enum FormAction {
+    None,
+    Save,
+    Cancel,
 }
 
 fn resolve_paths() -> Option<paths::DataPaths> {
@@ -73,6 +99,9 @@ impl App {
             search: String::new(),
             pending_seek: None,
             last_loaded_count: 0,
+            selected_tag: None,
+            form: None,
+            confirm_delete: None,
             toast: None,
         };
         if let Err(message) = app.start(cc) {
@@ -131,6 +160,231 @@ impl App {
         self.toast = Some((message.into(), Instant::now()));
     }
 
+    /// `(time_pos, duration)` from the shared mpv state.
+    fn time_state(&self) -> (f64, f64) {
+        let state = self
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (state.time_pos, state.duration)
+    }
+
+    fn toggle_pause(&self) {
+        if self.current.is_none() {
+            return;
+        }
+        let Some(mpv) = self.mpv.as_ref() else {
+            return;
+        };
+        let paused = self
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .paused;
+        let _ = mpv.set_property_flag("pause", !paused);
+    }
+
+    /// Persist the current surah's tag book; errors are shown as a toast.
+    fn save_book(&mut self) {
+        let Some(paths) = self.paths.clone() else {
+            return;
+        };
+        let Some(video_file) = self
+            .current
+            .and_then(|number| self.library.get(number))
+            .map(|video| video.file_name.clone())
+        else {
+            return;
+        };
+        let Some(book) = self.book.as_mut() else {
+            return;
+        };
+        if let Err(err) = book.save(&paths.tags_dir, Some(&video_file)) {
+            self.show_toast(format!("Gagal menyimpan tag: {err}"));
+        }
+    }
+
+    /// Stamp a tag at the current playback position: `T` uses the next ayah,
+    /// `Shift+T` keeps the ayah of the active tag (mid-ayah markers).
+    fn stamp_tag(&mut self, same_ayah: bool) {
+        let (t, duration) = self.time_state();
+        let Some(book) = self.book.as_mut() else {
+            return;
+        };
+        let ayah = if same_ayah {
+            book.same_ayah_for_stamp(t)
+        } else {
+            book.next_ayah_for_stamp(t)
+        };
+        if !same_ayah && ayah > book.ayah_count() {
+            self.show_toast("Sudah ayat terakhir. Pakai Shift+T untuk menandai bagian lain.");
+            return;
+        }
+        let result = book.add_tag(ayah, t, None, Some(duration));
+        match result {
+            Ok(id) => {
+                self.selected_tag = Some(id);
+                self.save_book();
+                self.show_toast(format!("Tag ayat {ayah} ditambahkan"));
+            }
+            Err(err) => self.show_toast(err.message()),
+        }
+    }
+
+    /// Seek to a tag's start (pause state untouched) and select it.
+    ///
+    /// Single jump path for row clicks, arrow hotkeys and the controls.
+    fn jump_to_tag(&mut self, id: u64) {
+        let Some(start) = self
+            .book
+            .as_ref()
+            .and_then(|book| book.get(id))
+            .map(|tag| tag.start)
+        else {
+            return;
+        };
+        let Some(mpv) = self.mpv.as_ref() else {
+            return;
+        };
+        let _ = player::seek_exact(mpv, start);
+        self.selected_tag = Some(id);
+    }
+
+    fn jump_relative(&mut self, next: bool) {
+        let (t, _) = self.time_state();
+        let target = self.book.as_ref().and_then(|book| {
+            if next {
+                book.next_tag_from(t)
+            } else {
+                book.prev_tag_from(t)
+            }
+            .map(|tag| tag.id)
+        });
+        match target {
+            Some(id) => self.jump_to_tag(id),
+            None => self.show_toast(if next {
+                "Tidak ada tag setelah ini"
+            } else {
+                "Tidak ada tag sebelum ini"
+            }),
+        }
+    }
+
+    fn open_add_form(&mut self) {
+        let (t, _) = self.time_state();
+        let Some(book) = self.book.as_ref() else {
+            return;
+        };
+        let ayah = book.next_ayah_for_stamp(t).min(book.ayah_count());
+        self.form = Some(TagForm::Add {
+            ayah,
+            note: String::new(),
+            start: round_ms(t),
+            error: None,
+        });
+    }
+
+    fn open_edit_form(&mut self, id: u64) {
+        let Some(tag) = self.book.as_ref().and_then(|book| book.get(id)) else {
+            return;
+        };
+        self.form = Some(TagForm::Edit {
+            id,
+            ayah: tag.ayah,
+            note: tag.note.clone().unwrap_or_default(),
+            start: tag.start,
+            error: None,
+        });
+    }
+
+    fn tag_form_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(mut form) = self.form.take() else {
+            return;
+        };
+        let (time_pos, duration) = self.time_state();
+        let ayah_count = self.book.as_ref().map_or(1, |book| book.ayah_count());
+        let outcome = egui::Frame::group(ui.style())
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                match &mut form {
+                    TagForm::Add {
+                        ayah,
+                        note,
+                        start,
+                        error,
+                    } => tag_form_fields(
+                        ui,
+                        "Tambah tag",
+                        ayah,
+                        note,
+                        start,
+                        error,
+                        ayah_count,
+                        time_pos,
+                        duration,
+                    ),
+                    TagForm::Edit {
+                        ayah,
+                        note,
+                        start,
+                        error,
+                        ..
+                    } => tag_form_fields(
+                        ui, "Edit tag", ayah, note, start, error, ayah_count, time_pos, duration,
+                    ),
+                }
+            })
+            .inner;
+        ui.add_space(4.0);
+        match outcome {
+            FormAction::None => self.form = Some(form),
+            FormAction::Cancel => {}
+            FormAction::Save => self.save_form(form, duration),
+        }
+    }
+
+    fn save_form(&mut self, form: TagForm, duration: f64) {
+        let (id, ayah, note, start) = match &form {
+            TagForm::Add {
+                ayah, note, start, ..
+            } => (None, *ayah, note.clone(), *start),
+            TagForm::Edit {
+                id,
+                ayah,
+                note,
+                start,
+                ..
+            } => (Some(*id), *ayah, note.clone(), *start),
+        };
+        let Some(book) = self.book.as_mut() else {
+            return;
+        };
+        let result = match id {
+            None => book
+                .add_tag(ayah, start, Some(note), Some(duration))
+                .map(|new_id| (new_id, format!("Tag ayat {ayah} disimpan"))),
+            Some(id) => book
+                .update_tag(id, ayah, start, Some(note), Some(duration))
+                .map(|()| (id, "Tag diperbarui".to_string())),
+        };
+        match result {
+            Ok((saved_id, message)) => {
+                self.selected_tag = Some(saved_id);
+                self.save_book();
+                self.show_toast(message);
+            }
+            Err(err) => {
+                let mut form = form;
+                match &mut form {
+                    TagForm::Add { error, .. } | TagForm::Edit { error, .. } => {
+                        *error = Some(err.message());
+                    }
+                }
+                self.form = Some(form);
+            }
+        }
+    }
+
     /// Switch to `number`: persist the previous surah's position, load its tag
     /// book, and start the video (or load it paused at the resume position for
     /// the startup restore).
@@ -184,6 +438,10 @@ impl App {
             self.show_toast(message);
         }
         self.book = Some(book);
+        // Tag UI state belongs to the previous surah's book.
+        self.selected_tag = None;
+        self.form = None;
+        self.confirm_delete = None;
 
         // (3) Start playback, or load paused and seek once the file is ready.
         if autoplay {
@@ -256,6 +514,153 @@ impl App {
             });
     }
 
+    fn tag_panel(&mut self, ui: &mut egui::Ui) {
+        // egui 0.38: `Panel::right` is the former `SidePanel::right`.
+        egui::Panel::right("tag_panel")
+            .resizable(true)
+            .default_size(250.0)
+            .show(ui, |ui| {
+                let count = self.book.as_ref().map_or(0, |book| book.tags().len());
+                ui.horizontal(|ui| {
+                    ui.heading(format!("Tag ({count})"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(self.book.is_some(), egui::Button::new("+ Tambah"))
+                            .on_disabled_hover_text("Pilih surah dulu")
+                            .clicked()
+                        {
+                            self.open_add_form();
+                        }
+                    });
+                });
+                if self.form.is_some() {
+                    self.tag_form_ui(ui);
+                }
+                let Some(book) = self.book.as_ref() else {
+                    ui.label("Pilih surah dulu.");
+                    return;
+                };
+                if book.tags().is_empty() {
+                    ui.label(
+                        "Belum ada tag. Tekan T saat awal ayat dimulai; Shift+T untuk \
+                         menandai bagian lain di ayat yang sama.",
+                    );
+                    return;
+                }
+
+                let (time_pos, _) = self.time_state();
+                let active_id = book.active_tag(time_pos).map(|tag| tag.id);
+                let mut jump = None;
+                let mut edit = None;
+                let mut delete = None;
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for (index, tag) in book.tags().iter().enumerate() {
+                        tag_row_ui(
+                            ui,
+                            index,
+                            tag,
+                            active_id == Some(tag.id),
+                            self.selected_tag == Some(tag.id),
+                            &mut jump,
+                            &mut edit,
+                            &mut delete,
+                        );
+                    }
+                });
+                if let Some(id) = jump {
+                    self.jump_to_tag(id);
+                }
+                if let Some(id) = edit {
+                    self.open_edit_form(id);
+                }
+                if let Some(id) = delete {
+                    self.confirm_delete = Some(id);
+                }
+            });
+    }
+
+    fn confirm_delete_modal(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.confirm_delete else {
+            return;
+        };
+        let Some(ayah) = self
+            .book
+            .as_ref()
+            .and_then(|book| book.get(id))
+            .map(|tag| tag.ayah)
+        else {
+            self.confirm_delete = None;
+            return;
+        };
+        let mut delete = false;
+        let mut cancel = false;
+        let response = egui::Modal::new(egui::Id::unique("confirm_delete")).show(ctx, |ui| {
+            ui.set_max_width(260.0);
+            ui.strong(format!("Hapus tag ayat {ayah}?"));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Hapus").clicked() {
+                    delete = true;
+                }
+                if ui.button("Batal").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if delete {
+            if let Some(book) = self.book.as_mut() {
+                book.remove_tag(id);
+            }
+            if self.selected_tag == Some(id) {
+                self.selected_tag = None;
+            }
+            self.confirm_delete = None;
+            self.save_book();
+            self.show_toast("Tag dihapus");
+        } else if cancel || response.backdrop_response.clicked() {
+            self.confirm_delete = None;
+        }
+    }
+
+    /// Keyboard shortcuts handled before any panel is drawn. Only active when
+    /// no text field is focused and no form or confirmation dialog is open.
+    fn hotkeys(&mut self, ctx: &egui::Context) {
+        if self.form.is_some() || self.confirm_delete.is_some() || ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let (space, up, down, shift_t, t, delete) = ctx.input_mut(|input| {
+            // Shift+T must be consumed before Shift-less T: `consume_key`
+            // ignores extra Shift for `Modifiers::NONE` patterns.
+            (
+                input.consume_key(egui::Modifiers::NONE, egui::Key::Space),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                input.consume_key(egui::Modifiers::SHIFT, egui::Key::T),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::T),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
+                    | input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace),
+            )
+        });
+        if space {
+            self.toggle_pause();
+        }
+        if up {
+            self.jump_relative(false);
+        }
+        if down {
+            self.jump_relative(true);
+        }
+        if shift_t {
+            self.stamp_tag(true);
+        }
+        if t {
+            self.stamp_tag(false);
+        }
+        if delete && let Some(id) = self.selected_tag {
+            self.confirm_delete = Some(id);
+        }
+    }
+
     fn central_panel(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some(error) = &self.startup_error {
@@ -312,8 +717,23 @@ impl App {
                 return;
             };
 
+            let label_tag_aktif = match self
+                .book
+                .as_ref()
+                .and_then(|book| book.active_tag(time_pos))
+            {
+                Some(tag) => format!(
+                    "Ayat {}{}",
+                    tag.ayah,
+                    tag.note
+                        .as_ref()
+                        .map(|note| format!(" ({note})"))
+                        .unwrap_or_default()
+                ),
+                None => "–".into(),
+            };
             ui.heading(format!(
-                "{:03}  {}  ·  {TAG_AKTIF_LABEL}",
+                "{:03}  {}  ·  {label_tag_aktif}",
                 number, info.name
             ));
             ui.label(format!("{time_pos:.1} / {duration:.1} detik"));
@@ -353,7 +773,10 @@ impl App {
             return;
         }
         if let Some((message, _)) = &self.toast {
-            egui::Area::new(egui::Id::unique("toast"))
+            // Key the area by message: egui remembers an area's measured size
+            // across showings, and reusing one id would wrap a longer toast
+            // inside the width of the previous, shorter toast.
+            egui::Area::new(egui::Id::unique(("toast", message.as_str())))
                 .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -24.0))
                 .order(egui::Order::Foreground)
                 .interactable(false)
@@ -390,12 +813,150 @@ impl App {
     }
 }
 
+/// Fields shared by the add and edit tag forms; returns the clicked action.
+#[allow(clippy::too_many_arguments)]
+fn tag_form_fields(
+    ui: &mut egui::Ui,
+    title: &str,
+    ayah: &mut u16,
+    note: &mut String,
+    start: &mut f64,
+    error: &mut Option<String>,
+    ayah_count: u16,
+    time_pos: f64,
+    duration: f64,
+) -> FormAction {
+    let mut action = FormAction::None;
+    ui.strong(title);
+    ui.label("Nomor ayat");
+    if ui
+        .add(egui::DragValue::new(ayah).range(1..=ayah_count))
+        .changed()
+    {
+        *error = None;
+    }
+    ui.label("Catatan (opsional)");
+    // `char_limit` truncates typed/pasted text to 40 chars on a char boundary.
+    if ui
+        .add(
+            egui::TextEdit::singleline(note)
+                .hint_text("mis. tengah ayat")
+                .char_limit(MAX_NOTE_LEN)
+                .desired_width(f32::INFINITY),
+        )
+        .changed()
+    {
+        *error = None;
+    }
+    ui.label("Mulai (detik)");
+    ui.horizontal(|ui| {
+        if ui
+            .add(
+                egui::DragValue::new(start)
+                    .speed(0.05)
+                    .fixed_decimals(3)
+                    .range(0.0..=duration.max(0.001)),
+            )
+            .changed()
+        {
+            *error = None;
+        }
+        ui.label(egui::RichText::new(format_tag_time(*start)).weak());
+    });
+    if ui.button("Pakai posisi sekarang").clicked() {
+        *start = round_ms(time_pos);
+        *error = None;
+    }
+    if let Some(message) = error.as_deref() {
+        let color = ui.visuals().error_fg_color;
+        ui.colored_label(color, message);
+    }
+    ui.horizontal(|ui| {
+        if ui.button("Simpan").clicked() {
+            action = FormAction::Save;
+        }
+        if ui.button("Batal").clicked() {
+            action = FormAction::Cancel;
+        }
+    });
+    action
+}
+
+/// One row of the tag list: clickable text (jumps to the tag) and separate
+/// edit/delete buttons. `is_active` gets a soft selection fill, `is_selected`
+/// a selection-coloured border.
+#[allow(clippy::too_many_arguments)]
+fn tag_row_ui(
+    ui: &mut egui::Ui,
+    index: usize,
+    tag: &Tag,
+    is_active: bool,
+    is_selected: bool,
+    jump: &mut Option<u64>,
+    edit: &mut Option<u64>,
+    delete: &mut Option<u64>,
+) {
+    let mut frame = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(6, 4))
+        .corner_radius(4.0);
+    if is_active {
+        frame = frame.fill(ui.visuals().selection.bg_fill.gamma_multiply(0.4));
+    }
+    if is_selected {
+        frame = frame.stroke(ui.visuals().selection.stroke);
+    }
+    frame.show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        let note = tag
+            .note
+            .as_deref()
+            .map(|note| format!(" · {note}"))
+            .unwrap_or_default();
+        let title = format!("#{}  Ayat {}{}", index + 1, tag.ayah, note);
+        let title_resp = ui.add(egui::Label::new(title).sense(egui::Sense::click()).wrap());
+        if title_resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            *jump = Some(tag.id);
+        }
+        ui.horizontal(|ui| {
+            let time_resp = ui.add(
+                egui::Label::new(egui::RichText::new(format_tag_time(tag.start)).weak())
+                    .sense(egui::Sense::click()),
+            );
+            if time_resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                *jump = Some(tag.id);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("Hapus")
+                    .on_hover_text("Hapus tag")
+                    .clicked()
+                {
+                    *delete = Some(tag.id);
+                }
+                if ui.small_button("Edit").on_hover_text("Edit tag").clicked() {
+                    *edit = Some(tag.id);
+                }
+            });
+        });
+    });
+    ui.add_space(2.0);
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.startup_error.is_none() {
+            self.hotkeys(ui.ctx());
             self.surah_panel(ui);
+            self.tag_panel(ui);
         }
         self.central_panel(ui);
+        self.confirm_delete_modal(ui.ctx());
         self.toast_ui(ui.ctx());
     }
 
