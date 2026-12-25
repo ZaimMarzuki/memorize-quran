@@ -4,6 +4,7 @@ pub mod mpv;
 pub mod paths;
 pub mod player;
 pub mod render;
+pub mod settings;
 pub mod surahs;
 pub mod tags;
 
