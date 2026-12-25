@@ -184,23 +184,31 @@ impl App {
         let _ = mpv.set_property_flag("pause", !paused);
     }
 
-    /// Persist the current surah's tag book; errors are shown as a toast.
-    fn save_book(&mut self) {
+    /// Persist the current surah's tag book; on failure show an error toast.
+    ///
+    /// Returns `true` only when the book was written to disk, so callers can
+    /// gate their success toast on it (and not overwrite the error toast).
+    fn save_book(&mut self) -> bool {
         let Some(paths) = self.paths.clone() else {
-            return;
+            return false;
         };
         let Some(video_file) = self
             .current
             .and_then(|number| self.library.get(number))
             .map(|video| video.file_name.clone())
         else {
-            return;
+            return false;
         };
         let Some(book) = self.book.as_mut() else {
-            return;
+            return false;
         };
-        if let Err(err) = book.save(&paths.tags_dir, Some(&video_file)) {
-            self.show_toast(format!("Gagal menyimpan tag: {err}"));
+        let result = book.save(&paths.tags_dir, Some(&video_file));
+        match result {
+            Ok(()) => true,
+            Err(err) => {
+                self.show_toast(format!("Gagal menyimpan tag: {err:#}"));
+                false
+            }
         }
     }
 
@@ -224,8 +232,9 @@ impl App {
         match result {
             Ok(id) => {
                 self.selected_tag = Some(id);
-                self.save_book();
-                self.show_toast(format!("Tag ayat {ayah} ditambahkan"));
+                if self.save_book() {
+                    self.show_toast(format!("Tag ayat {ayah} ditambahkan"));
+                }
             }
             Err(err) => self.show_toast(err.message()),
         }
@@ -370,8 +379,9 @@ impl App {
         match result {
             Ok((saved_id, message)) => {
                 self.selected_tag = Some(saved_id);
-                self.save_book();
-                self.show_toast(message);
+                if self.save_book() {
+                    self.show_toast(message);
+                }
             }
             Err(err) => {
                 let mut form = form;
@@ -615,8 +625,9 @@ impl App {
                 self.selected_tag = None;
             }
             self.confirm_delete = None;
-            self.save_book();
-            self.show_toast("Tag dihapus");
+            if self.save_book() {
+                self.show_toast("Tag dihapus");
+            }
         } else if cancel || response.backdrop_response.clicked() {
             self.confirm_delete = None;
         }
