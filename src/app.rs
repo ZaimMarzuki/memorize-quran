@@ -29,6 +29,9 @@ pub struct App {
     settings: Settings,
     book: Option<TagBook>,
     current: Option<u16>,
+    /// Surah whose file mpv has actually finished loading (updated when
+    /// `file_loaded_count` advances), so mpv's state can be attributed to it.
+    loaded_surah: Option<u16>,
     search: String,
     pending_seek: Option<f64>,
     last_loaded_count: u32,
@@ -66,6 +69,7 @@ impl App {
             settings: Settings::default(),
             book: None,
             current: None,
+            loaded_surah: None,
             search: String::new(),
             pending_seek: None,
             last_loaded_count: 0,
@@ -144,7 +148,12 @@ impl App {
             return;
         };
 
-        // (1) Remember where the previous surah was left.
+        // (1) Remember where the previous surah was left. Only persist when
+        // mpv's state actually belongs to the previous surah's file: right
+        // after `loadfile`, `shared` still holds the older video's
+        // time_pos/duration until the new file's property changes arrive, so
+        // saving then would overwrite the intermediate surah's position with
+        // another video's timestamp (or zero the startup-restore position).
         if let Some(previous) = self.current
             && let Some(book) = self.book.as_mut()
         {
@@ -155,10 +164,12 @@ impl App {
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 (state.time_pos, state.duration)
             };
-            book.set_last_position(time_pos.clamp(0.0, duration));
-            let old_file = self.library.get(previous).map(|v| v.file_name.clone());
-            if let Err(err) = book.save(&paths.tags_dir, old_file.as_deref()) {
-                self.show_toast(format!("Gagal menyimpan tag surah {previous:03}: {err}"));
+            if self.loaded_surah == Some(previous) && duration > 0.0 {
+                book.set_last_position(time_pos.clamp(0.0, duration));
+                let old_file = self.library.get(previous).map(|v| v.file_name.clone());
+                if let Err(err) = book.save(&paths.tags_dir, old_file.as_deref()) {
+                    self.show_toast(format!("Gagal menyimpan tag surah {previous:03}: {err}"));
+                }
             }
         }
 
@@ -274,6 +285,7 @@ impl App {
             // position once mpv reports the file as loaded.
             if loaded_count != self.last_loaded_count {
                 self.last_loaded_count = loaded_count;
+                self.loaded_surah = self.current;
                 if let Some(pos) = self.pending_seek.take()
                     && pos >= 1.0
                     && pos < duration - 1.0
