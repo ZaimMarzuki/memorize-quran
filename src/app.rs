@@ -80,6 +80,11 @@ pub struct App {
     dragging_seek: Option<f64>,
     fullscreen: bool,
     show_help: bool,
+    /// Whether a widget (a TextEdit or a DragValue in edit mode) had keyboard
+    /// focus on the previous frame. egui drops that focus on the Escape frame
+    /// itself, before `App::ui` runs, so the hotkey handler needs the previous
+    /// frame's value to know Escape was pressed while typing.
+    text_focused_last_frame: bool,
 }
 
 /// State of the add/edit tag form shown at the top of the tag panel.
@@ -155,6 +160,7 @@ impl App {
             dragging_seek: None,
             fullscreen: false,
             show_help: false,
+            text_focused_last_frame: false,
         };
         if let Err(message) = app.start(cc) {
             app.teardown(cc.gl.as_deref());
@@ -1447,12 +1453,19 @@ impl App {
     /// when no text field is focused and no form, confirmation dialog or help
     /// window is open.
     fn hotkeys(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
+        // egui clears a focused TextEdit's (or DragValue edit's) focus on the
+        // Escape frame itself, before `App::ui` runs, so
+        // `egui_wants_keyboard_input()` is already false on that frame. Use
+        // the previous frame's focus to leave that Escape to egui (TextEdit
+        // defocus / DragValue cancel) instead of closing the form while typing.
+        let typing = ctx.egui_wants_keyboard_input();
+        let was_typing = std::mem::replace(&mut self.text_focused_last_frame, typing);
+        if typing {
             return;
         }
         // Esc: exit fullscreen, then close the help window / form / dialog.
-        let esc =
-            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let esc = !was_typing
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if esc {
             if self.fullscreen {
                 self.toggle_fullscreen(ctx);
@@ -1790,7 +1803,14 @@ fn tag_form_fields(
     ui.strong(title);
     ui.label("Nomor ayat");
     if ui
-        .add(egui::DragValue::new(ayah).range(1..=ayah_count))
+        .add(
+            egui::DragValue::new(ayah)
+                .range(1..=ayah_count)
+                // Commit typed values on Enter/blur only, so Escape cancels
+                // the edit and leaves the previous value (egui's default
+                // applies every keystroke, leaving nothing to cancel).
+                .update_while_editing(false),
+        )
         .changed()
     {
         *error = None;
@@ -1815,7 +1835,9 @@ fn tag_form_fields(
                 egui::DragValue::new(start)
                     .speed(0.05)
                     .fixed_decimals(3)
-                    .range(0.0..=duration.max(0.001)),
+                    .range(0.0..=duration.max(0.001))
+                    // See "Nomor ayat": Escape cancels a typed value.
+                    .update_while_editing(false),
             )
             .changed()
         {
