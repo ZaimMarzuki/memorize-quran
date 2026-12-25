@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use quran_player::looping::{Repeat, ab_loop_count};
 use quran_player::mpv::{Format, Lib, Mpv, MpvEvent, PropValue, load_lib};
 use quran_player::player::{SharedState, open_file, spawn_event_thread};
 use quran_player::surahs::VideoLibrary;
@@ -200,6 +201,67 @@ fn ab_loop_properties_can_be_set_and_cleared() {
     );
 
     quit_and_destroy(&mpv);
+}
+
+#[test]
+fn ab_loop_count_matches_total_plays() {
+    let _guard = serialize();
+    let (_lib, mpv) = mpv_offline();
+    load_video_001(&mpv);
+
+    // Wait for playback to get going before arming the loop.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if mpv.get_property_f64("time-pos").is_ok_and(|pos| pos > 0.3) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(
+        Instant::now() < deadline,
+        "time-pos tidak melewati 0.3 dalam 10 detik"
+    );
+
+    mpv.set_property_string("ab-loop-a", "1.000")
+        .expect("set ab-loop-a harus berhasil");
+    mpv.set_property_string("ab-loop-b", "2.500")
+        .expect("set ab-loop-b harus berhasil");
+    mpv.set_property_string("ab-loop-count", &ab_loop_count(Repeat::N(2)))
+        .expect("set ab-loop-count harus berhasil");
+
+    // Repeat::N(2) means "play the segment twice in total": the first pass
+    // wraps back once (2.5 -> 1.0) and the second pass continues past B.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut prev: Option<f64> = None;
+    let mut wraps = 0u32;
+    let mut final_t = 0.0_f64;
+    while Instant::now() < deadline {
+        if let Ok(t) = mpv.get_property_f64("time-pos") {
+            if let Some(prev_t) = prev
+                && prev_t >= 2.40
+                && t <= 1.9
+                && t < prev_t
+            {
+                wraps += 1;
+            }
+            prev = Some(t);
+            final_t = t;
+            if t > 2.65 {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    quit_and_destroy(&mpv);
+
+    assert_eq!(
+        wraps, 1,
+        "2 kali putar penuh harus 1 lompatan balik, dapat {wraps} (time-pos akhir {final_t})"
+    );
+    assert!(
+        final_t > 2.65,
+        "setelah 2 kali putar, pemutaran harus lanjut melewati B (2.5); time-pos akhir {final_t}"
+    );
 }
 
 #[test]

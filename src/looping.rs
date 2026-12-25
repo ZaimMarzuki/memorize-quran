@@ -105,10 +105,15 @@ pub fn loop_interval(
 }
 
 /// Value for mpv's `ab-loop-count` property: "inf" or a number.
+///
+/// mpv counts the jumps back to A, not the total passes: `ab-loop-count=1`
+/// plays the segment twice (initial pass plus one jump back) and then
+/// continues past B. `Repeat::N(n)` means "play the segment n times in
+/// total", so mpv gets `n - 1` (`0` plays once and continues).
 pub fn ab_loop_count(repeat: Repeat) -> String {
     match repeat {
         Repeat::Inf => "inf".to_string(),
-        Repeat::N(n) => n.to_string(),
+        Repeat::N(n) => n.saturating_sub(1).to_string(),
     }
 }
 
@@ -349,10 +354,12 @@ mod tests {
 
     #[test]
     fn ab_loop_count_values() {
+        // mpv's ab-loop-count counts jumps back to A, so N total plays need N - 1.
         assert_eq!(ab_loop_count(Repeat::Inf), "inf");
-        assert_eq!(ab_loop_count(Repeat::N(1)), "1");
-        assert_eq!(ab_loop_count(Repeat::N(3)), "3");
-        assert_eq!(ab_loop_count(Repeat::N(10)), "10");
+        assert_eq!(ab_loop_count(Repeat::N(1)), "0");
+        assert_eq!(ab_loop_count(Repeat::N(3)), "2");
+        assert_eq!(ab_loop_count(Repeat::N(10)), "9");
+        assert_eq!(ab_loop_count(Repeat::N(0)), "0");
     }
 
     #[test]

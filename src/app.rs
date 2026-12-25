@@ -6,6 +6,10 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use eframe::egui_glow;
 
+use crate::looping::{
+    LoopDecision, LoopInterval, LoopMode, Repeat, RepeatTracker, ToPoint, VIDEO_END_MARGIN,
+    decide_after_seek, loop_interval,
+};
 use crate::mpv::{Mpv, load_lib};
 use crate::paths;
 use crate::player::{self, SharedState, spawn_event_thread};
@@ -13,7 +17,7 @@ use crate::render::VideoRender;
 use crate::settings::{self, Settings};
 use crate::surahs::{self, SurahInfo, VideoLibrary};
 use crate::tags::{MAX_NOTE_LEN, Tag, TagBook, round_ms};
-use crate::timefmt::format_tag_time;
+use crate::timefmt::{format_tag_time, format_time};
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
 
@@ -38,6 +42,14 @@ pub struct App {
     form: Option<TagForm>,
     confirm_delete: Option<u64>,
     toast: Option<(String, Instant)>,
+    loop_mode: LoopMode,
+    repeat: Repeat,
+    applied_interval: Option<LoopInterval>,
+    range_from: Option<u64>,
+    range_to: ToPoint,
+    tracker: RepeatTracker,
+    /// Tag id whose segment is looped while `loop_mode` is `Segment`.
+    loop_anchor: Option<u64>,
 }
 
 /// State of the add/edit tag form shown at the top of the tag panel.
@@ -103,6 +115,13 @@ impl App {
             form: None,
             confirm_delete: None,
             toast: None,
+            loop_mode: LoopMode::Off,
+            repeat: Repeat::Inf,
+            applied_interval: None,
+            range_from: None,
+            range_to: ToPoint::VideoEnd,
+            tracker: RepeatTracker::new(),
+            loop_anchor: None,
         };
         if let Err(message) = app.start(cc) {
             app.teardown(cc.gl.as_deref());
@@ -234,15 +253,17 @@ impl App {
                 self.selected_tag = Some(id);
                 if self.save_book() {
                     self.show_toast(format!("Tag ayat {ayah} ditambahkan"));
+                    self.refresh_loop_after_tag_change();
                 }
             }
             Err(err) => self.show_toast(err.message()),
         }
     }
 
-    /// Seek to a tag's start (pause state untouched) and select it.
+    /// Jump to a tag's start (pause state untouched) and select it.
     ///
-    /// Single jump path for row clicks, arrow hotkeys and the controls.
+    /// Single jump path for row clicks, arrow hotkeys and the controls; goes
+    /// through `handle_seek` so an active loop follows or turns off.
     fn jump_to_tag(&mut self, id: u64) {
         let Some(start) = self
             .book
@@ -252,10 +273,7 @@ impl App {
         else {
             return;
         };
-        let Some(mpv) = self.mpv.as_ref() else {
-            return;
-        };
-        let _ = player::seek_exact(mpv, start);
+        self.handle_seek(start);
         self.selected_tag = Some(id);
     }
 
@@ -276,6 +294,408 @@ impl App {
             } else {
                 "Tidak ada tag sebelum ini"
             }),
+        }
+    }
+
+    /// Turn the loop off and disarm mpv's A-B loop.
+    fn stop_loop(&mut self, silent: bool) {
+        self.loop_mode = LoopMode::Off;
+        self.applied_interval = None;
+        self.loop_anchor = None;
+        self.tracker.reset();
+        if let Some(mpv) = self.mpv.as_ref() {
+            let _ = player::clear_ab_loop(mpv);
+        }
+        if !silent {
+            self.show_toast("Loop dimatikan");
+        }
+    }
+
+    /// Activate `mode`: resolve its interval, arm mpv's A-B loop, seek to the
+    /// loop start and (when `play`) start playback.
+    fn activate_loop(&mut self, mode: LoopMode, play: bool) {
+        let Some(mpv) = self.mpv.clone() else {
+            return;
+        };
+        let (t, duration) = self.time_state();
+        let (computed, active_id) = {
+            let Some(book) = self.book.as_ref() else {
+                return;
+            };
+            let active_id = book.active_tag(t).map(|tag| tag.id);
+            (loop_interval(mode, book, active_id, duration), active_id)
+        };
+        match computed {
+            Ok(iv) => {
+                self.loop_mode = mode;
+                self.applied_interval = Some(iv);
+                self.loop_anchor = if matches!(mode, LoopMode::Segment) {
+                    active_id
+                } else {
+                    None
+                };
+                self.tracker.reset();
+                let _ = player::set_ab_loop(&mpv, &iv, self.repeat);
+                let _ = player::seek_exact(&mpv, iv.start);
+                if play {
+                    let _ = mpv.set_property_flag("pause", false);
+                }
+                // ASCII arrow: the bundled fonts have no "→" glyph (renders as tofu).
+                self.show_toast(format!(
+                    "Loop aktif: {} -> {} {}",
+                    format_time(iv.start),
+                    format_time(iv.end),
+                    self.repeat.label()
+                ));
+            }
+            Err(err) => {
+                self.show_toast(err);
+                self.loop_mode = LoopMode::Off;
+                self.applied_interval = None;
+                self.loop_anchor = None;
+                self.tracker.reset();
+                let _ = player::clear_ab_loop(&mpv);
+            }
+        }
+    }
+
+    /// Single door for every seek/jump: keeps, retargets or turns off an
+    /// active loop depending on where `target_t` lands.
+    fn handle_seek(&mut self, target_t: f64) {
+        let Some(mpv) = self.mpv.clone() else {
+            return;
+        };
+        if self.loop_mode == LoopMode::Off {
+            let _ = player::seek_exact(&mpv, target_t);
+            return;
+        }
+        let (_, duration) = self.time_state();
+        let decision = match self.book.as_ref() {
+            Some(book) => decide_after_seek(
+                self.loop_mode,
+                self.applied_interval,
+                book,
+                duration,
+                target_t,
+            ),
+            None => LoopDecision::Off,
+        };
+        match decision {
+            LoopDecision::Keep => {
+                let _ = player::seek_exact(&mpv, target_t);
+            }
+            LoopDecision::Retarget(iv) => {
+                self.applied_interval = Some(iv);
+                if matches!(self.loop_mode, LoopMode::Segment) {
+                    self.loop_anchor = self
+                        .book
+                        .as_ref()
+                        .and_then(|book| book.active_tag(target_t))
+                        .map(|tag| tag.id);
+                }
+                self.tracker.reset();
+                let _ = player::set_ab_loop(&mpv, &iv, self.repeat);
+                let _ = player::seek_exact(&mpv, iv.start);
+            }
+            LoopDecision::Off => {
+                self.stop_loop(true);
+                self.show_toast("Loop dimatikan (di luar rentang)");
+                let _ = player::seek_exact(&mpv, target_t);
+            }
+        }
+    }
+
+    /// `L`: turn an active loop off, or loop the active tag's segment.
+    fn toggle_loop(&mut self) {
+        if self.loop_mode != LoopMode::Off {
+            self.stop_loop(false);
+            return;
+        }
+        let (t, _) = self.time_state();
+        let has_active = self
+            .book
+            .as_ref()
+            .is_some_and(|book| book.active_tag(t).is_some());
+        if has_active {
+            self.activate_loop(LoopMode::Segment, true);
+        } else {
+            self.show_toast("Belum ada tag di posisi ini");
+        }
+    }
+
+    /// Recompute the applied loop after the tag book changed (add/edit/delete).
+    /// Turns the loop off when its boundaries are no longer valid.
+    fn refresh_loop_after_tag_change(&mut self) {
+        if self.loop_mode == LoopMode::Off {
+            return;
+        }
+        let (_, duration) = self.time_state();
+        let anchor = if matches!(self.loop_mode, LoopMode::Segment) {
+            self.loop_anchor
+        } else {
+            None
+        };
+        let computed = match self.book.as_ref() {
+            Some(book) => loop_interval(self.loop_mode, book, anchor, duration),
+            None => Err("Loop tidak aktif".to_string()),
+        };
+        match computed {
+            Ok(iv) => {
+                self.applied_interval = Some(iv);
+                self.tracker.reset();
+                if let Some(mpv) = self.mpv.as_ref() {
+                    let _ = player::set_ab_loop(mpv, &iv, self.repeat);
+                }
+            }
+            Err(message) => {
+                self.stop_loop(true);
+                self.show_toast(format!("Loop dimatikan: {message}"));
+            }
+        }
+    }
+
+    /// Detect the end of a fixed repeat (`×N`): after the last repetition mpv
+    /// continues past the loop end, and the loop switches off with a toast.
+    fn check_repeat_exhausted(&mut self) {
+        if self.loop_mode == LoopMode::Off || !matches!(self.repeat, Repeat::N(_)) {
+            return;
+        }
+        let Some(iv) = self.applied_interval else {
+            return;
+        };
+        let (t, duration) = self.time_state();
+        // A loop that runs to the video end has `end = duration - VIDEO_END_MARGIN`
+        // and mpv's `time-pos` tops out at exactly `duration` (EOF), which is not
+        // `> end + 0.05` (the tracker's completion threshold). Track a slightly
+        // earlier end so the final pass still completes at the end of the video.
+        let tracked = if duration > 0.0 && iv.end >= duration - VIDEO_END_MARGIN - 1e-3 {
+            LoopInterval {
+                start: iv.start,
+                end: iv.end - 0.01,
+            }
+        } else {
+            iv
+        };
+        if self.tracker.on_time(t, &tracked, self.repeat) {
+            self.loop_mode = LoopMode::Off;
+            self.applied_interval = None;
+            self.loop_anchor = None;
+            self.tracker.reset();
+            if let Some(mpv) = self.mpv.as_ref() {
+                let _ = player::clear_ab_loop(mpv);
+            }
+            self.show_toast(format!("Loop selesai ({})", self.repeat.label()));
+        }
+    }
+
+    /// Fill `range_from`/`range_to` with defaults when they are missing,
+    /// point at tags that no longer exist, or do not form a valid interval
+    /// (end not after start): from = active tag (or first tag), to = the tag
+    /// after `from` (or the end of the video).
+    fn ensure_range_defaults(&mut self) {
+        let (t, _) = self.time_state();
+        let Some(book) = self.book.as_ref() else {
+            self.range_from = None;
+            self.range_to = ToPoint::VideoEnd;
+            return;
+        };
+        let Some(from) = self.range_from.filter(|id| book.get(*id).is_some()) else {
+            let from = book
+                .active_tag(t)
+                .map(|tag| tag.id)
+                .or_else(|| book.first_tag_id());
+            let to = from
+                .and_then(|id| book.next_tag_id(id))
+                .map_or(ToPoint::VideoEnd, ToPoint::Tag);
+            self.range_from = from;
+            self.range_to = to;
+            return;
+        };
+        // `from` exists; reset `to` if it is missing or not after `from`.
+        let from_start = book.get(from).map_or(f64::NAN, |tag| tag.start);
+        let to_ok = match self.range_to {
+            ToPoint::Tag(to_id) => book
+                .get(to_id)
+                .is_some_and(|to_tag| to_tag.start > from_start),
+            ToPoint::VideoEnd => true,
+        };
+        if !to_ok {
+            let to = book
+                .next_tag_id(from)
+                .map_or(ToPoint::VideoEnd, ToPoint::Tag);
+            self.range_to = to;
+        }
+    }
+
+    /// `Rentang` button: make sure the range points at valid tags, then
+    /// activate (or restart) the range loop.
+    fn start_range_loop(&mut self) {
+        self.ensure_range_defaults();
+        match self.range_from {
+            Some(from) => self.activate_loop(
+                LoopMode::Range {
+                    from,
+                    to: self.range_to,
+                },
+                true,
+            ),
+            None => self.show_toast("Belum ada tag di posisi ini"),
+        }
+    }
+
+    /// Change the repeat count; while a loop is active only `ab-loop-count`
+    /// is updated (no re-seek, no restart).
+    fn set_repeat(&mut self, repeat: Repeat) {
+        self.repeat = repeat;
+        if self.loop_mode == LoopMode::Off {
+            return;
+        }
+        if let (Some(iv), Some(mpv)) = (&self.applied_interval, self.mpv.as_ref()) {
+            let _ = player::set_ab_loop(mpv, iv, repeat);
+        }
+    }
+
+    /// Summary shown while a loop is active, e.g. `Loop: #2 -> #3 ×3`.
+    fn loop_indicator_text(&self) -> Option<String> {
+        let book = self.book.as_ref()?;
+        let (from, to) = match self.loop_mode {
+            LoopMode::Off => return None,
+            LoopMode::Segment => {
+                let id = self.loop_anchor?;
+                let to = book.next_tag_id(id).map_or(ToPoint::VideoEnd, ToPoint::Tag);
+                (id, to)
+            }
+            LoopMode::Range { from, to } => (from, to),
+        };
+        let row = |id: u64| {
+            book.tags()
+                .iter()
+                .position(|tag| tag.id == id)
+                .map(|index| format!("#{}", index + 1))
+        };
+        let from_label = row(from)?;
+        let to_label = match to {
+            ToPoint::Tag(id) => row(id)?,
+            ToPoint::VideoEnd => "Akhir".to_string(),
+        };
+        Some(format!(
+            "Loop: {from_label} -> {to_label} {}",
+            self.repeat.label()
+        ))
+    }
+
+    /// Loop controls under the video area: mode buttons, repeat count, range
+    /// pickers (in `Rentang` mode) and the active-loop summary.
+    fn loop_bar(&mut self, ui: &mut egui::Ui) {
+        let can_loop = self.current.is_some() && self.book.is_some();
+        let tag_choices: Vec<(u64, String)> = self
+            .book
+            .as_ref()
+            .map(|book| {
+                book.tags()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, tag)| {
+                        (
+                            tag.id,
+                            format!(
+                                "#{} Ayat {} · {}",
+                                index + 1,
+                                tag.ayah,
+                                format_tag_time(tag.start)
+                            ),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Loop:");
+            ui.add_enabled_ui(can_loop, |ui| {
+                if ui
+                    .selectable_label(self.loop_mode == LoopMode::Off, "Mati")
+                    .clicked()
+                {
+                    self.stop_loop(false);
+                }
+                if ui
+                    .selectable_label(matches!(self.loop_mode, LoopMode::Segment), "Segmen ini")
+                    .clicked()
+                {
+                    self.activate_loop(LoopMode::Segment, true);
+                }
+                if ui
+                    .selectable_label(matches!(self.loop_mode, LoopMode::Range { .. }), "Rentang")
+                    .clicked()
+                {
+                    self.start_range_loop();
+                }
+
+                let mut repeat = self.repeat;
+                let repeat_text = match self.repeat {
+                    Repeat::Inf => "×∞".to_string(),
+                    repeat => repeat.label(),
+                };
+                egui::ComboBox::from_id_salt("loop_repeat")
+                    .selected_text(repeat_text)
+                    .show_ui(ui, |ui| {
+                        for option in Repeat::OPTIONS {
+                            ui.selectable_value(&mut repeat, option, option.label());
+                        }
+                    });
+                if repeat != self.repeat {
+                    self.set_repeat(repeat);
+                }
+            });
+        });
+
+        if matches!(self.loop_mode, LoopMode::Range { .. }) {
+            let selected_from = self
+                .range_from
+                .and_then(|id| tag_choices.iter().find(|(tag_id, _)| *tag_id == id))
+                .map(|(_, label)| label.clone())
+                .unwrap_or_else(|| "–".to_string());
+            let selected_to = match self.range_to {
+                ToPoint::Tag(id) => tag_choices
+                    .iter()
+                    .find(|(tag_id, _)| *tag_id == id)
+                    .map(|(_, label)| label.clone())
+                    .unwrap_or_else(|| "–".to_string()),
+                ToPoint::VideoEnd => "Akhir video".to_string(),
+            };
+            let mut from = self.range_from;
+            let mut to = self.range_to;
+            ui.horizontal_wrapped(|ui| {
+                ui.label("dari");
+                egui::ComboBox::from_id_salt("range_from")
+                    .selected_text(selected_from)
+                    .show_ui(ui, |ui| {
+                        for (id, label) in &tag_choices {
+                            ui.selectable_value(&mut from, Some(*id), label.as_str());
+                        }
+                    });
+                ui.label("sampai");
+                egui::ComboBox::from_id_salt("range_to")
+                    .selected_text(selected_to)
+                    .show_ui(ui, |ui| {
+                        for (id, label) in &tag_choices {
+                            ui.selectable_value(&mut to, ToPoint::Tag(*id), label.as_str());
+                        }
+                        ui.selectable_value(&mut to, ToPoint::VideoEnd, "Akhir video");
+                    });
+            });
+            if from != self.range_from || to != self.range_to {
+                self.range_from = from;
+                self.range_to = to;
+                if let Some(from) = from {
+                    self.activate_loop(LoopMode::Range { from, to }, true);
+                }
+            }
+        }
+
+        if let Some(text) = self.loop_indicator_text() {
+            ui.label(egui::RichText::new(text).strong());
         }
     }
 
@@ -381,6 +801,7 @@ impl App {
                 self.selected_tag = Some(saved_id);
                 if self.save_book() {
                     self.show_toast(message);
+                    self.refresh_loop_after_tag_change();
                 }
             }
             Err(err) => {
@@ -452,6 +873,11 @@ impl App {
         self.selected_tag = None;
         self.form = None;
         self.confirm_delete = None;
+        // Loop state belongs to the previous surah's tags and video.
+        self.stop_loop(true);
+        self.range_from = None;
+        self.range_to = ToPoint::VideoEnd;
+        self.loop_anchor = None;
 
         // (3) Start playback, or load paused and seek once the file is ready.
         if autoplay {
@@ -627,6 +1053,7 @@ impl App {
             self.confirm_delete = None;
             if self.save_book() {
                 self.show_toast("Tag dihapus");
+                self.refresh_loop_after_tag_change();
             }
         } else if cancel || response.backdrop_response.clicked() {
             self.confirm_delete = None;
@@ -639,7 +1066,7 @@ impl App {
         if self.form.is_some() || self.confirm_delete.is_some() || ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (space, up, down, shift_t, t, delete) = ctx.input_mut(|input| {
+        let (space, up, down, shift_t, t, delete, l) = ctx.input_mut(|input| {
             // Shift+T must be consumed before Shift-less T: `consume_key`
             // ignores extra Shift for `Modifiers::NONE` patterns.
             (
@@ -650,6 +1077,7 @@ impl App {
                 input.consume_key(egui::Modifiers::NONE, egui::Key::T),
                 input.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
                     | input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::L),
             )
         });
         if space {
@@ -670,6 +1098,9 @@ impl App {
         if delete && let Some(id) = self.selected_tag {
             self.confirm_delete = Some(id);
         }
+        if l {
+            self.toggle_loop();
+        }
     }
 
     fn central_panel(&mut self, ui: &mut egui::Ui) {
@@ -680,7 +1111,7 @@ impl App {
                 ui.label(error);
                 return;
             }
-            let (Some(mpv), Some(render)) = (&self.mpv, &self.render) else {
+            let (Some(mpv), Some(render)) = (self.mpv.clone(), self.render.clone()) else {
                 return;
             };
 
@@ -706,9 +1137,18 @@ impl App {
                     && pos >= 1.0
                     && pos < duration - 1.0
                 {
-                    let _ = player::seek_exact(mpv, pos);
+                    self.handle_seek(pos);
                 }
             }
+
+            // Loop controls sit at the bottom of the center column, directly
+            // under the video area.
+            egui::Panel::bottom("loop_bar")
+                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 4)))
+                .show_separator_line(false)
+                .show(ui, |ui| {
+                    self.loop_bar(ui);
+                });
 
             let current = self
                 .current
@@ -758,7 +1198,7 @@ impl App {
             let resp = ui.allocate_rect(rect, egui::Sense::click());
 
             ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
-            let render_for_callback = Arc::clone(render);
+            let render_for_callback = Arc::clone(&render);
             ui.painter().add(egui::PaintCallback {
                 rect,
                 callback: Arc::new(egui_glow::CallbackFn::new(move |info, painter| {
@@ -962,6 +1402,7 @@ fn tag_row_ui(
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.startup_error.is_none() {
+            self.check_repeat_exhausted();
             self.hotkeys(ui.ctx());
             self.surah_panel(ui);
             self.tag_panel(ui);
