@@ -145,10 +145,18 @@ pub fn decide_after_seek(
     }
 }
 
+/// Slack before the loop start / after the loop end when deciding whether a
+/// `time-pos` sample belongs to the loop (seconds). The end slack also covers
+/// the small end shift the app applies to loops that run to the video end.
+const INSIDE_START_SLACK: f64 = 0.1;
+const INSIDE_END_SLACK: f64 = 0.05;
+
 /// Detects completion of a fixed `Repeat::N` from a stream of `time-pos` values.
 pub struct RepeatTracker {
     wraps: u32,
     prev_t: Option<f64>,
+    /// A sample inside the loop was observed since the last reset.
+    seen_inside: bool,
 }
 
 impl RepeatTracker {
@@ -156,29 +164,50 @@ impl RepeatTracker {
         Self {
             wraps: 0,
             prev_t: None,
+            seen_inside: false,
         }
     }
 
     pub fn reset(&mut self) {
         self.wraps = 0;
         self.prev_t = None;
+        self.seen_inside = false;
+    }
+
+    /// Whether `t` is a plausible playback position inside the loop.
+    ///
+    /// `time-pos` is updated asynchronously while a seek is in flight, so the
+    /// first sample after a (re)activation can still be the old playback
+    /// position. Samples that are not inside the loop can neither count as a
+    /// wrap nor complete the repeat.
+    fn inside(interval: &LoopInterval, t: f64) -> bool {
+        t >= interval.start - INSIDE_START_SLACK && t <= interval.end + INSIDE_END_SLACK
     }
 
     /// Feed one `time-pos` sample; `true` once N plays finished and `t` passed `end`.
+    ///
+    /// A wrap is only counted when the previous sample was inside the loop as
+    /// well, and completion requires that a sample inside the loop has been
+    /// observed since the last [`Self::reset`].
     pub fn on_time(&mut self, t: f64, interval: &LoopInterval, repeat: Repeat) -> bool {
         if let Some(prev) = self.prev_t
+            && Self::inside(interval, prev)
             && prev >= interval.end - 0.25
             && t <= interval.start + 0.5
             && t < prev
         {
             self.wraps += 1;
         }
+        if Self::inside(interval, t) {
+            self.seen_inside = true;
+        }
         self.prev_t = Some(t);
 
+        let past_end = t > interval.end + 0.05;
         match repeat {
             Repeat::Inf => false,
-            Repeat::N(1) => t > interval.end + 0.05,
-            Repeat::N(n) => self.wraps >= n.saturating_sub(1) && t > interval.end + 0.05,
+            Repeat::N(1) => self.seen_inside && past_end,
+            Repeat::N(n) => self.seen_inside && self.wraps >= n.saturating_sub(1) && past_end,
         }
     }
 }
@@ -509,8 +538,81 @@ mod tests {
         for t in [10.0, 11.9, 12.1] {
             assert!(!tracker.on_time(t, &interval, Repeat::N(2)), "t={t}");
         }
+        // 12.1 is past the loop end and cannot serve as the pre-wrap sample:
+        // return inside the loop before the wrap.
+        assert!(!tracker.on_time(11.9, &interval, Repeat::N(2)));
         assert!(!tracker.on_time(10.05, &interval, Repeat::N(2)));
         assert!(!tracker.on_time(11.9, &interval, Repeat::N(2)));
         assert!(tracker.on_time(12.1, &interval, Repeat::N(2)));
+    }
+
+    #[test]
+    fn tracker_n1_ignores_stale_sample_after_end() {
+        let interval = LoopInterval {
+            start: 10.0,
+            end: 12.0,
+        };
+        let mut tracker = RepeatTracker::new();
+        // Stale pre-seek samples from after the new loop end must not complete N(1).
+        assert!(!tracker.on_time(30.0, &interval, Repeat::N(1)));
+        assert!(!tracker.on_time(12.1, &interval, Repeat::N(1)));
+        // Once a sample inside the loop is seen, normal completion works.
+        assert!(!tracker.on_time(10.0, &interval, Repeat::N(1)));
+        assert!(!tracker.on_time(11.9, &interval, Repeat::N(1)));
+        assert!(tracker.on_time(12.1, &interval, Repeat::N(1)));
+    }
+
+    #[test]
+    fn tracker_n2_stale_sample_does_not_count_as_wrap() {
+        let interval = LoopInterval {
+            start: 10.0,
+            end: 12.0,
+        };
+        let mut tracker = RepeatTracker::new();
+        // A stale sample far after the loop, then the seek landing at the start:
+        // the jump from the stale position must not count as a wrap.
+        assert!(!tracker.on_time(30.0, &interval, Repeat::N(2)));
+        assert!(!tracker.on_time(10.05, &interval, Repeat::N(2)));
+        // The first pass alone (no wrap) must not finish N(2).
+        assert!(!tracker.on_time(11.9, &interval, Repeat::N(2)));
+        assert!(!tracker.on_time(12.1, &interval, Repeat::N(2)));
+    }
+
+    #[test]
+    fn tracker_requires_inside_sample_since_reset() {
+        let interval = LoopInterval {
+            start: 10.0,
+            end: 12.0,
+        };
+        let mut tracker = RepeatTracker::new();
+        // Samples that never fall inside the loop cannot complete a repeat.
+        for t in [30.0, 25.0, 13.0, 12.5] {
+            assert!(!tracker.on_time(t, &interval, Repeat::N(1)), "t={t}");
+        }
+        // An inside sample arms completion.
+        assert!(!tracker.on_time(10.0, &interval, Repeat::N(1)));
+        assert!(tracker.on_time(12.1, &interval, Repeat::N(1)));
+        // reset() clears the seen-inside state again.
+        tracker.reset();
+        assert!(!tracker.on_time(12.1, &interval, Repeat::N(1)));
+        assert!(!tracker.on_time(10.0, &interval, Repeat::N(1)));
+        assert!(tracker.on_time(12.1, &interval, Repeat::N(1)));
+    }
+
+    #[test]
+    fn tracker_video_end_interval_completes_at_duration() {
+        // `check_repeat_exhausted` passes video-end loops with `end - 0.01`;
+        // mpv's EOF time-pos is exactly `duration` (= original end + 0.05).
+        let tracked = LoopInterval {
+            start: 60.0,
+            end: 62.2159,
+        };
+        let duration = 62.2759;
+        let mut tracker = RepeatTracker::new();
+        // Two passes: one wrap back to 60, then the final pass to EOF.
+        for t in [60.0, 61.0, 62.1, 62.16, 60.0, 62.16] {
+            assert!(!tracker.on_time(t, &tracked, Repeat::N(2)), "t={t}");
+        }
+        assert!(tracker.on_time(duration, &tracked, Repeat::N(2)));
     }
 }
