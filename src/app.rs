@@ -21,6 +21,32 @@ use crate::timefmt::{format_tag_time, format_time};
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
 
+/// Playback speeds offered by the speed ComboBox and the `[` / `]` hotkeys.
+const SPEED_OPTIONS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+/// `(keys, action)` rows of the Hotkey help window. The key column is drawn
+/// in monospace: Hack has the arrow glyphs that the proportional font lacks.
+const HOTKEYS: [(&str, &str); 14] = [
+    ("Space", "Putar / jeda"),
+    ("← / →", "±5 detik"),
+    ("Shift+← / Shift+→", "±1 detik"),
+    (", / .", "Frame mundur / maju"),
+    ("↑ / ↓", "Tag sebelumnya / berikutnya"),
+    ("T", "Tandai ayat berikutnya"),
+    ("Shift+T", "Tandai bagian lain ayat ini"),
+    ("L", "Loop segmen tag aktif"),
+    ("Delete / Backspace", "Hapus tag terpilih"),
+    ("F / F11", "Layar penuh"),
+    ("Esc", "Keluar layar penuh / tutup dialog"),
+    ("M", "Bisu / suara"),
+    ("[ / ]", "Kecepatan turun / naik"),
+    ("?", "Bantuan ini"),
+];
+
+fn speed_label(speed: f64) -> String {
+    format!("{speed}x")
+}
+
 pub struct App {
     mpv: Option<Arc<Mpv>>,
     shared: SharedState,
@@ -50,6 +76,10 @@ pub struct App {
     tracker: RepeatTracker,
     /// Tag id whose segment is looped while `loop_mode` is `Segment`.
     loop_anchor: Option<u64>,
+    /// Seek target previewed while the seek bar is being dragged.
+    dragging_seek: Option<f64>,
+    fullscreen: bool,
+    show_help: bool,
 }
 
 /// State of the add/edit tag form shown at the top of the tag panel.
@@ -122,6 +152,9 @@ impl App {
             range_to: ToPoint::VideoEnd,
             tracker: RepeatTracker::new(),
             loop_anchor: None,
+            dragging_seek: None,
+            fullscreen: false,
+            show_help: false,
         };
         if let Err(message) = app.start(cc) {
             app.teardown(cc.gl.as_deref());
@@ -201,6 +234,118 @@ impl App {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .paused;
         let _ = mpv.set_property_flag("pause", !paused);
+    }
+
+    fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
+        self.fullscreen = !self.fullscreen;
+        // The seek bar lives in another panel in each mode, so a drag that is
+        // in progress cannot continue across the switch (its `drag_stopped`
+        // would never reach the new widget): drop the preview.
+        self.dragging_seek = None;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+    }
+
+    /// Persist settings; on failure show an error toast.
+    fn save_settings(&mut self) {
+        let Some(paths) = self.paths.as_ref() else {
+            return;
+        };
+        if let Err(err) = settings::save(&paths.settings_file, &self.settings) {
+            self.show_toast(format!("Gagal menyimpan pengaturan: {err}"));
+        }
+    }
+
+    fn set_speed(&mut self, speed: f64) {
+        if let Some(mpv) = self.mpv.as_ref() {
+            let _ = mpv.set_property_f64("speed", speed);
+        }
+        self.settings.speed = speed;
+        self.save_settings();
+    }
+
+    /// `[` / `]`: step `settings.speed` to the previous/next option; clamps
+    /// at both ends of `SPEED_OPTIONS`.
+    fn step_speed(&mut self, up: bool) {
+        let current = self.settings.speed;
+        let next = if up {
+            SPEED_OPTIONS.iter().copied().find(|&v| v > current + 1e-6)
+        } else {
+            SPEED_OPTIONS
+                .iter()
+                .rev()
+                .copied()
+                .find(|&v| v < current - 1e-6)
+        };
+        if let Some(speed) = next {
+            self.set_speed(speed);
+        }
+    }
+
+    fn set_volume(&mut self, volume: f64) {
+        if let Some(mpv) = self.mpv.as_ref() {
+            let _ = mpv.set_property_f64("volume", volume);
+        }
+        self.settings.volume = volume;
+        self.save_settings();
+    }
+
+    /// Toggle mpv mute (button and `M` hotkey) from `state.mute`.
+    fn toggle_mute(&mut self) {
+        let mute = self
+            .shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .mute;
+        let new_mute = !mute;
+        if let Some(mpv) = self.mpv.as_ref() {
+            let _ = mpv.set_property_flag("mute", new_mute);
+        }
+        self.settings.mute = new_mute;
+        self.save_settings();
+    }
+
+    /// `,` / `.`: pause and step one frame backward/forward.
+    fn frame_step(&mut self, forward: bool) {
+        if self.current.is_none() {
+            return;
+        }
+        let Some(mpv) = self.mpv.as_ref() else {
+            return;
+        };
+        let _ = mpv.set_property_flag("pause", true);
+        let _ = mpv.command(&[if forward {
+            "frame-step"
+        } else {
+            "frame-back-step"
+        }]);
+    }
+
+    /// Play/Pause button label: "Putar ulang" at EOF, "Jeda" while playing,
+    /// "Putar" otherwise (including while no surah is open).
+    fn play_label(&self, paused: bool, eof: bool) -> &'static str {
+        if eof {
+            "Putar ulang"
+        } else if self.current.is_some() && !paused {
+            "Jeda"
+        } else {
+            "Putar"
+        }
+    }
+
+    /// Play/Pause click; at EOF the button restarts the video from 0.
+    fn play_pause_clicked(&mut self, eof: bool) {
+        if self.current.is_none() {
+            return;
+        }
+        if !eof {
+            self.toggle_pause();
+            return;
+        }
+        let Some(mpv) = self.mpv.as_ref() else {
+            return;
+        };
+        let _ = player::seek_exact(mpv, 0.0);
+        let _ = mpv.set_property_flag("pause", false);
     }
 
     /// Persist the current surah's tag book; on failure show an error toast.
@@ -584,6 +729,215 @@ impl App {
         ))
     }
 
+    /// Custom seek bar: track, progress fill up to the displayed time, tag
+    /// markers with hover tooltips, and a drag handle. Click or drag seeking
+    /// goes through `handle_seek` so active loop rules apply; while dragging,
+    /// `dragging_seek` overrides the displayed time until the pointer is
+    /// released.
+    fn seek_bar(&mut self, ui: &mut egui::Ui, time_pos: f64, duration: f64) {
+        let interactive = duration > 0.0;
+        let sense = if interactive {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::hover()
+        };
+        let (bar_rect, bar_resp) =
+            ui.allocate_exact_size(egui::Vec2::new(ui.available_width(), 28.0), sense);
+        let x0 = bar_rect.left();
+        let width = bar_rect.width().max(1.0);
+        let pos_from_x = |x: f32| (((x - x0) / width).clamp(0.0, 1.0) as f64) * duration;
+
+        if interactive {
+            if bar_resp.dragged() {
+                if let Some(pos) = bar_resp.interact_pointer_pos() {
+                    self.dragging_seek = Some(pos_from_x(pos.x));
+                }
+            } else if bar_resp.drag_stopped() {
+                if let Some(val) = bar_resp
+                    .interact_pointer_pos()
+                    .map(|pos| pos_from_x(pos.x))
+                    .or(self.dragging_seek)
+                {
+                    self.dragging_seek = None;
+                    self.handle_seek(val);
+                }
+            } else if bar_resp.clicked()
+                && let Some(pos) = bar_resp.interact_pointer_pos()
+            {
+                self.dragging_seek = None;
+                self.handle_seek(pos_from_x(pos.x));
+            }
+        }
+
+        let display_t = self.dragging_seek.unwrap_or(time_pos);
+        let frac = if interactive {
+            (display_t / duration).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let handle_x = x0 + frac * width;
+
+        let painter = ui.painter_at(bar_rect);
+        let track_rect =
+            egui::Rect::from_center_size(bar_rect.center(), egui::Vec2::new(width, 6.0));
+        painter.rect_filled(track_rect, 3.0, egui::Color32::from_gray(60));
+        if interactive {
+            let fill_rect =
+                egui::Rect::from_min_max(track_rect.min, egui::pos2(handle_x, track_rect.max.y));
+            painter.rect_filled(fill_rect, 3.0, ui.visuals().selection.bg_fill);
+        }
+
+        // Tag markers and the tooltip of the nearest marker under the pointer.
+        let mut hovered_marker = None;
+        if interactive && let Some(book) = self.book.as_ref() {
+            let hover_x = bar_resp.hover_pos().map(|pos| pos.x);
+            let mut nearest: Option<(f32, usize, &Tag)> = None;
+            for (index, tag) in book.tags().iter().enumerate() {
+                let x = x0 + (tag.start / duration).clamp(0.0, 1.0) as f32 * width;
+                painter.line_segment(
+                    [
+                        egui::pos2(x, bar_rect.top() + 5.0),
+                        egui::pos2(x, bar_rect.bottom() - 5.0),
+                    ],
+                    egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 196, 64)),
+                );
+                if let Some(hx) = hover_x {
+                    let distance = (hx - x).abs();
+                    if distance <= 6.0 && nearest.is_none_or(|(best, _, _)| distance < best) {
+                        nearest = Some((distance, index, tag));
+                    }
+                }
+            }
+            if let Some((_, index, tag)) = nearest {
+                hovered_marker = Some(format!(
+                    "#{} · Ayat {} · {}",
+                    index + 1,
+                    tag.ayah,
+                    format_tag_time(tag.start)
+                ));
+            }
+        }
+
+        painter.circle_filled(
+            egui::pos2(handle_x, bar_rect.center().y),
+            7.0,
+            egui::Color32::from_gray(235),
+        );
+
+        if let Some(text) = hovered_marker {
+            bar_resp.on_hover_ui_at_pointer(|ui| {
+                ui.label(text);
+            });
+        }
+    }
+
+    /// Controls under the video area: seek bar, play/pause, tag jumps, speed,
+    /// volume, mute, fullscreen and the time label.
+    #[allow(clippy::too_many_arguments)]
+    fn controls_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        time_pos: f64,
+        duration: f64,
+        paused: bool,
+        eof: bool,
+        volume: f64,
+        mute: bool,
+    ) {
+        self.seek_bar(ui, time_pos, duration);
+        ui.add_space(2.0);
+        let display_t = self.dragging_seek.unwrap_or(time_pos);
+        let can_play = self.current.is_some();
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(can_play, egui::Button::new(self.play_label(paused, eof)))
+                .clicked()
+            {
+                self.play_pause_clicked(eof);
+            }
+            if ui
+                .add_enabled(can_play, egui::Button::new("Tag sebelumnya"))
+                .clicked()
+            {
+                self.jump_relative(false);
+            }
+            if ui
+                .add_enabled(can_play, egui::Button::new("Tag berikutnya"))
+                .clicked()
+            {
+                self.jump_relative(true);
+            }
+            ui.separator();
+
+            ui.label("Kecepatan");
+            let mut speed = self.settings.speed;
+            egui::ComboBox::from_id_salt("speed_combo")
+                .selected_text(speed_label(speed))
+                .show_ui(ui, |ui| {
+                    for option in SPEED_OPTIONS {
+                        ui.selectable_value(&mut speed, option, speed_label(option));
+                    }
+                });
+            if (speed - self.settings.speed).abs() > 1e-9 {
+                self.set_speed(speed);
+            }
+            ui.separator();
+
+            ui.label("Volume");
+            let mut vol = volume;
+            if ui.add(egui::Slider::new(&mut vol, 0.0..=150.0)).changed() {
+                self.set_volume(vol);
+            }
+            let mute_label = if mute { "Bisu" } else { "Suara" };
+            if ui.selectable_label(mute, mute_label).clicked() {
+                self.toggle_mute();
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.button("Layar penuh").clicked() {
+                self.toggle_fullscreen(ui.ctx());
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(format!(
+                    "{} / {}",
+                    format_time(display_t),
+                    format_time(duration)
+                ));
+            });
+        });
+    }
+
+    /// Thin control bar shown in fullscreen: play/pause, seek bar, time label
+    /// and the active-loop indicator.
+    fn fullscreen_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        time_pos: f64,
+        duration: f64,
+        paused: bool,
+        eof: bool,
+    ) {
+        self.seek_bar(ui, time_pos, duration);
+        let display_t = self.dragging_seek.unwrap_or(time_pos);
+        ui.horizontal(|ui| {
+            let can_play = self.current.is_some();
+            if ui
+                .add_enabled(can_play, egui::Button::new(self.play_label(paused, eof)))
+                .clicked()
+            {
+                self.play_pause_clicked(eof);
+            }
+            ui.label(format!(
+                "{} / {}",
+                format_time(display_t),
+                format_time(duration)
+            ));
+            if let Some(text) = self.loop_indicator_text() {
+                ui.label(egui::RichText::new(text).strong());
+            }
+        });
+    }
+
     /// Loop controls under the video area: mode buttons, repeat count, range
     /// pickers (in `Rentang` mode) and the active-loop summary.
     fn loop_bar(&mut self, ui: &mut egui::Ui) {
@@ -873,6 +1227,7 @@ impl App {
         self.selected_tag = None;
         self.form = None;
         self.confirm_delete = None;
+        self.dragging_seek = None;
         // Loop state belongs to the previous surah's tags and video.
         self.stop_loop(true);
         self.range_from = None;
@@ -1060,17 +1415,98 @@ impl App {
         }
     }
 
-    /// Keyboard shortcuts handled before any panel is drawn. Only active when
-    /// no text field is focused and no form or confirmation dialog is open.
-    fn hotkeys(&mut self, ctx: &egui::Context) {
-        if self.form.is_some() || self.confirm_delete.is_some() || ctx.egui_wants_keyboard_input() {
+    /// Hotkey reference window toggled by `?`.
+    fn help_window(&mut self, ctx: &egui::Context) {
+        if !self.show_help {
             return;
         }
-        let (space, up, down, shift_t, t, delete, l) = ctx.input_mut(|input| {
-            // Shift+T must be consumed before Shift-less T: `consume_key`
-            // ignores extra Shift for `Modifiers::NONE` patterns.
+        let mut open = true;
+        egui::Window::new("Hotkey")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                egui::Grid::new("hotkey_grid")
+                    .num_columns(2)
+                    .spacing([16.0, 4.0])
+                    .show(ui, |ui| {
+                        for (keys, action) in HOTKEYS {
+                            ui.label(egui::RichText::new(keys).monospace().strong());
+                            ui.label(action);
+                            ui.end_row();
+                        }
+                    });
+            });
+        if !open {
+            self.show_help = false;
+        }
+    }
+
+    /// Keyboard shortcuts handled before any panel is drawn. Esc and `?` also
+    /// work while a form or the help window is open; the other shortcuts only
+    /// when no text field is focused and no form, confirmation dialog or help
+    /// window is open.
+    fn hotkeys(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        // Esc: exit fullscreen, then close the help window / form / dialog.
+        let esc =
+            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if esc {
+            if self.fullscreen {
+                self.toggle_fullscreen(ctx);
+            } else if self.show_help {
+                self.show_help = false;
+            } else if self.form.is_some() {
+                self.form = None;
+            } else if self.confirm_delete.is_some() {
+                self.confirm_delete = None;
+            }
+        }
+        // `?` toggles the help window, including closing it again.
+        if self.form.is_none() && self.confirm_delete.is_none() {
+            let help = ctx.input_mut(|input| {
+                input.consume_key(egui::Modifiers::SHIFT, egui::Key::Questionmark)
+            });
+            if help {
+                self.show_help = !self.show_help;
+            }
+        }
+        if self.form.is_some() || self.confirm_delete.is_some() || self.show_help {
+            return;
+        }
+        let (
+            space,
+            shift_left,
+            shift_right,
+            left,
+            right,
+            comma,
+            period,
+            up,
+            down,
+            shift_t,
+            stamp,
+            delete,
+            loop_key,
+            f,
+            f11,
+            m,
+            speed_down,
+            speed_up,
+        ) = ctx.input_mut(|input| {
             (
                 input.consume_key(egui::Modifiers::NONE, egui::Key::Space),
+                // Shift+arrows must be consumed before Shift-less arrows:
+                // `consume_key` ignores extra Shift for `Modifiers::NONE`
+                // patterns. Same for Shift+T before T.
+                input.consume_key(egui::Modifiers::SHIFT, egui::Key::ArrowLeft),
+                input.consume_key(egui::Modifiers::SHIFT, egui::Key::ArrowRight),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::Comma),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::Period),
                 input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
                 input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
                 input.consume_key(egui::Modifiers::SHIFT, egui::Key::T),
@@ -1078,10 +1514,37 @@ impl App {
                 input.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
                     | input.consume_key(egui::Modifiers::NONE, egui::Key::Backspace),
                 input.consume_key(egui::Modifiers::NONE, egui::Key::L),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::F),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::F11),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::M),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::OpenBracket),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::CloseBracket),
             )
         });
+
+        let (time_pos, duration) = self.time_state();
         if space {
             self.toggle_pause();
+        }
+        if self.current.is_some() {
+            if shift_left {
+                self.handle_seek((time_pos - 1.0).clamp(0.0, duration));
+            }
+            if shift_right {
+                self.handle_seek((time_pos + 1.0).clamp(0.0, duration));
+            }
+            if left {
+                self.handle_seek((time_pos - 5.0).clamp(0.0, duration));
+            }
+            if right {
+                self.handle_seek((time_pos + 5.0).clamp(0.0, duration));
+            }
+        }
+        if comma {
+            self.frame_step(false);
+        }
+        if period {
+            self.frame_step(true);
         }
         if up {
             self.jump_relative(false);
@@ -1092,14 +1555,26 @@ impl App {
         if shift_t {
             self.stamp_tag(true);
         }
-        if t {
+        if stamp {
             self.stamp_tag(false);
         }
         if delete && let Some(id) = self.selected_tag {
             self.confirm_delete = Some(id);
         }
-        if l {
+        if loop_key {
             self.toggle_loop();
+        }
+        if f || f11 {
+            self.toggle_fullscreen(ctx);
+        }
+        if m {
+            self.toggle_mute();
+        }
+        if speed_down {
+            self.step_speed(false);
+        }
+        if speed_up {
+            self.step_speed(true);
         }
     }
 
@@ -1115,7 +1590,7 @@ impl App {
                 return;
             };
 
-            let (time_pos, duration, paused, loaded_count) = {
+            let (time_pos, duration, paused, eof, volume, mute, loaded_count) = {
                 let state = self
                     .shared
                     .lock()
@@ -1124,6 +1599,9 @@ impl App {
                     state.time_pos,
                     state.duration,
                     state.paused,
+                    state.eof,
+                    state.volume,
+                    state.mute,
                     state.file_loaded_count,
                 )
             };
@@ -1141,14 +1619,31 @@ impl App {
                 }
             }
 
-            // Loop controls sit at the bottom of the center column, directly
-            // under the video area.
-            egui::Panel::bottom("loop_bar")
-                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 4)))
-                .show_separator_line(false)
-                .show(ui, |ui| {
-                    self.loop_bar(ui);
-                });
+            // Seek bar, player controls and (outside fullscreen) the loop bar
+            // sit at the bottom of the center column, directly under the video
+            // area. Bottom panels are allocated bottom-up: loop bar first, then
+            // the controls above it.
+            if self.fullscreen {
+                egui::Panel::bottom("fs_controls")
+                    .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 4)))
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        self.fullscreen_controls(ui, time_pos, duration, paused, eof);
+                    });
+            } else {
+                egui::Panel::bottom("loop_bar")
+                    .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 4)))
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        self.loop_bar(ui);
+                    });
+                egui::Panel::bottom("controls")
+                    .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 4)))
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        self.controls_bar(ui, time_pos, duration, paused, eof, volume, mute);
+                    });
+            }
 
             let current = self
                 .current
@@ -1156,12 +1651,23 @@ impl App {
                 .and_then(|number| surahs::surah_info(number).map(|info| (number, info)));
 
             let Some((number, info)) = current else {
-                ui.heading("Pemutar Al-Quran");
+                if self.fullscreen {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("Pemutar Al-Quran").strong());
+                    });
+                } else {
+                    ui.heading("Pemutar Al-Quran");
+                }
                 let avail_rect = ui.available_rect_before_wrap();
+                let hint = if self.fullscreen {
+                    "Pilih surah (Esc untuk keluar layar penuh)"
+                } else {
+                    "Pilih surah di kiri"
+                };
                 ui.painter().text(
                     avail_rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    "Pilih surah di kiri",
+                    hint,
                     egui::FontId::proportional(18.0),
                     ui.visuals().weak_text_color(),
                 );
@@ -1183,11 +1689,14 @@ impl App {
                 ),
                 None => "–".into(),
             };
-            ui.heading(format!(
-                "{:03}  {}  ·  {label_tag_aktif}",
-                number, info.name
-            ));
-            ui.label(format!("{time_pos:.1} / {duration:.1} detik"));
+            let title = format!("{:03}  {}  ·  {label_tag_aktif}", number, info.name);
+            if self.fullscreen {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(title).strong());
+                });
+            } else {
+                ui.heading(title);
+            }
 
             // Largest 16:9 rect that fits the remaining space, centered.
             let avail_rect = ui.available_rect_before_wrap();
@@ -1404,11 +1913,14 @@ impl eframe::App for App {
         if self.startup_error.is_none() {
             self.check_repeat_exhausted();
             self.hotkeys(ui.ctx());
-            self.surah_panel(ui);
-            self.tag_panel(ui);
+            if !self.fullscreen {
+                self.surah_panel(ui);
+                self.tag_panel(ui);
+            }
         }
         self.central_panel(ui);
         self.confirm_delete_modal(ui.ctx());
+        self.help_window(ui.ctx());
         self.toast_ui(ui.ctx());
     }
 
