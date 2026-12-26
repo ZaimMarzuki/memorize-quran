@@ -15,9 +15,9 @@ pub enum ThemeChoice {
     Dark,
     /// Standard light look: egui's standard light visuals.
     Light,
-    /// Dark theme tinted green.
+    /// Light green theme (hijau muda).
     Green,
-    /// Dark theme tinted blue.
+    /// Light blue theme (biru muda).
     Blue,
 }
 
@@ -43,8 +43,8 @@ impl ThemeChoice {
     /// The egui base theme (dark or light) this choice belongs to.
     pub fn egui_theme(self) -> egui::Theme {
         match self {
-            Self::Dark | Self::Green | Self::Blue => egui::Theme::Dark,
-            Self::Light => egui::Theme::Light,
+            Self::Dark => egui::Theme::Dark,
+            Self::Light | Self::Green | Self::Blue => egui::Theme::Light,
         }
     }
 
@@ -71,9 +71,9 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) {
     ctx.set_visuals(choice.visuals());
 }
 
-/// Colors of one dark-base tinted theme, applied on top of
-/// [`egui::Visuals::dark`] so text strokes and other unlisted fields stay at
-/// egui's dark defaults.
+/// Colors of one light-base tinted theme, applied on top of
+/// [`egui::Visuals::light`] so text strokes and other unlisted fields stay at
+/// egui's light defaults.
 struct Palette {
     panel_fill: Color32,
     window_fill: Color32,
@@ -100,48 +100,48 @@ struct Palette {
 
 impl Palette {
     const GREEN: Self = Self {
-        panel_fill: Color32::from_rgb(0x1c, 0x26, 0x20),
-        window_fill: Color32::from_rgb(0x22, 0x30, 0x29),
-        border: Color32::from_rgb(0x3a, 0x52, 0x44),
-        faint_bg: Color32::from_rgb(0x24, 0x32, 0x2b),
-        extreme_bg: Color32::from_rgb(0x17, 0x20, 0x1b),
-        selection_bg: Color32::from_rgb(0x2f, 0x7d, 0x57),
-        selection_text: Color32::from_rgb(0xe6, 0xf7, 0xec),
-        accent: Color32::from_rgb(0x6f, 0xd3, 0x9a),
-        warn: Color32::from_rgb(0xff, 0xb0, 0x40),
-        error: Color32::from_rgb(0xff, 0x6b, 0x6b),
-        text: Color32::from_rgb(0xd4, 0xe2, 0xd9),
-        widget_bg: Color32::from_rgb(0x2d, 0x40, 0x36),
-        button_bg: Color32::from_rgb(0x29, 0x3a, 0x31),
-        hover_bg: Color32::from_rgb(0x33, 0x48, 0x3c),
-        active_bg: Color32::from_rgb(0x20, 0x30, 0x28),
-        hover_border: Color32::from_rgb(0x6a, 0x8f, 0x7a),
-        hover_text: Color32::from_rgb(0xf0, 0xf8, 0xf2),
+        panel_fill: Color32::from_rgb(0xe8, 0xf2, 0xea),
+        window_fill: Color32::from_rgb(0xf3, 0xfa, 0xf4),
+        border: Color32::from_rgb(0xb7, 0xcf, 0xbf),
+        faint_bg: Color32::from_rgb(0xdc, 0xeb, 0xe0),
+        extreme_bg: Color32::from_rgb(0xfb, 0xfe, 0xfb),
+        selection_bg: Color32::from_rgb(0x3f, 0x94, 0x68),
+        selection_text: Color32::from_rgb(0xf2, 0xfb, 0xf5),
+        accent: Color32::from_rgb(0x2c, 0x7a, 0x54),
+        warn: Color32::from_rgb(0x9a, 0x5b, 0x00),
+        error: Color32::from_rgb(0xb3, 0x26, 0x1e),
+        text: Color32::from_rgb(0x1d, 0x2b, 0x22),
+        widget_bg: Color32::from_rgb(0xd3, 0xe6, 0xd8),
+        button_bg: Color32::from_rgb(0xdc, 0xeb, 0xe0),
+        hover_bg: Color32::from_rgb(0xcd, 0xe3, 0xd4),
+        active_bg: Color32::from_rgb(0xb9, 0xd6, 0xc3),
+        hover_border: Color32::from_rgb(0x5b, 0x8f, 0x72),
+        hover_text: Color32::from_rgb(0x12, 0x20, 0x1a),
     };
 
     const BLUE: Self = Self {
-        panel_fill: Color32::from_rgb(0x1a, 0x22, 0x33),
-        window_fill: Color32::from_rgb(0x20, 0x2b, 0x40),
-        border: Color32::from_rgb(0x3a, 0x4a, 0x66),
-        faint_bg: Color32::from_rgb(0x22, 0x30, 0x49),
-        extreme_bg: Color32::from_rgb(0x14, 0x1b, 0x29),
-        selection_bg: Color32::from_rgb(0x2f, 0x5f, 0xb8),
-        selection_text: Color32::from_rgb(0xe2, 0xec, 0xff),
-        accent: Color32::from_rgb(0x7a, 0xa7, 0xff),
-        warn: Color32::from_rgb(0xff, 0xb0, 0x40),
-        error: Color32::from_rgb(0xff, 0x6b, 0x6b),
-        text: Color32::from_rgb(0xd6, 0xde, 0xee),
-        widget_bg: Color32::from_rgb(0x2d, 0x3d, 0x5a),
-        button_bg: Color32::from_rgb(0x27, 0x35, 0x4e),
-        hover_bg: Color32::from_rgb(0x31, 0x42, 0x5f),
-        active_bg: Color32::from_rgb(0x20, 0x2b, 0x40),
-        hover_border: Color32::from_rgb(0x6a, 0x83, 0xad),
-        hover_text: Color32::from_rgb(0xf0, 0xf5, 0xff),
+        panel_fill: Color32::from_rgb(0xe9, 0xf0, 0xfb),
+        window_fill: Color32::from_rgb(0xf4, 0xf8, 0xfe),
+        border: Color32::from_rgb(0xb9, 0xc9, 0xe4),
+        faint_bg: Color32::from_rgb(0xdd, 0xe8, 0xf8),
+        extreme_bg: Color32::from_rgb(0xfc, 0xfd, 0xff),
+        selection_bg: Color32::from_rgb(0x3b, 0x6f, 0xd4),
+        selection_text: Color32::from_rgb(0xf3, 0xf8, 0xff),
+        accent: Color32::from_rgb(0x2c, 0x58, 0xad),
+        warn: Color32::from_rgb(0x9a, 0x5b, 0x00),
+        error: Color32::from_rgb(0xb3, 0x26, 0x1e),
+        text: Color32::from_rgb(0x18, 0x23, 0x35),
+        widget_bg: Color32::from_rgb(0xcd, 0xdc, 0xf3),
+        button_bg: Color32::from_rgb(0xd9, 0xe4, 0xf6),
+        hover_bg: Color32::from_rgb(0xc6, 0xd6, 0xf0),
+        active_bg: Color32::from_rgb(0xb0, 0xc5, 0xe8),
+        hover_border: Color32::from_rgb(0x5e, 0x80, 0xc0),
+        hover_text: Color32::from_rgb(0x0f, 0x18, 0x29),
     };
 
-    /// Dark-mode visuals tinted with this palette.
+    /// Light-mode visuals tinted with this palette.
     fn visuals(&self) -> egui::Visuals {
-        let mut v = egui::Visuals::dark();
+        let mut v = egui::Visuals::light();
         v.panel_fill = self.panel_fill;
         v.window_fill = self.window_fill;
         v.window_stroke = Stroke::new(1.0, self.border);
@@ -171,8 +171,8 @@ impl Palette {
 
         w.active.bg_fill = self.active_bg;
         w.active.weak_bg_fill = self.active_bg;
-        w.active.bg_stroke = Stroke::new(1.0, Color32::WHITE);
-        w.active.fg_stroke = Stroke::new(2.0, Color32::WHITE);
+        w.active.bg_stroke = Stroke::new(1.0, self.text);
+        w.active.fg_stroke = Stroke::new(2.0, self.text);
 
         w.open.weak_bg_fill = self.button_bg;
         w.open.bg_fill = self.panel_fill;
@@ -233,8 +233,8 @@ mod tests {
     fn egui_theme_mapping() {
         assert_eq!(ThemeChoice::Dark.egui_theme(), egui::Theme::Dark);
         assert_eq!(ThemeChoice::Light.egui_theme(), egui::Theme::Light);
-        assert_eq!(ThemeChoice::Green.egui_theme(), egui::Theme::Dark);
-        assert_eq!(ThemeChoice::Blue.egui_theme(), egui::Theme::Dark);
+        assert_eq!(ThemeChoice::Green.egui_theme(), egui::Theme::Light);
+        assert_eq!(ThemeChoice::Blue.egui_theme(), egui::Theme::Light);
     }
 
     #[test]
@@ -244,12 +244,12 @@ mod tests {
     }
 
     #[test]
-    fn tinted_themes_are_dark_with_their_hue() {
-        let dark_panel = egui::Visuals::dark().panel_fill;
+    fn tinted_themes_are_light_with_their_hue() {
+        let light_panel = egui::Visuals::light().panel_fill;
         for (choice, is_green) in [(ThemeChoice::Green, true), (ThemeChoice::Blue, false)] {
             let v = choice.visuals();
-            assert!(v.dark_mode, "{choice:?} should stay a dark theme");
-            assert_ne!(v.panel_fill, dark_panel, "{choice:?} should be tinted");
+            assert!(!v.dark_mode, "{choice:?} should be a light theme");
+            assert_ne!(v.panel_fill, light_panel, "{choice:?} should be tinted");
             let panel = v.panel_fill;
             if is_green {
                 assert!(panel.g() > panel.r() && panel.g() > panel.b());

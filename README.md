@@ -117,8 +117,8 @@ Pilihan tema ada di daftar `Tema` pada baris kontrol (di bawah seek bar, setelah
 
 - **Gelap** (`"dark"`, bawaan) — tampilan gelap standar.
 - **Terang** (`"light"`) — tampilan terang standar.
-- **Hijau** (`"green"`) — tampilan gelap bernuansa hijau.
-- **Biru** (`"blue"`) — tampilan gelap bernuansa biru.
+- **Hijau** (`"green"`) — tampilan terang bernuansa hijau muda.
+- **Biru** (`"blue"`) — tampilan terang bernuansa biru muda.
 
 File `settings.json` lama yang belum punya `"theme"` tetap dimuat dan memakai tema
 Gelap.
