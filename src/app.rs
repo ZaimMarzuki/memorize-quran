@@ -1217,11 +1217,11 @@ impl App {
         let display_t = self.dragging_seek.unwrap_or(time_pos);
 
         // Row above the seek bar: a centered transport cluster
-        // [Tag sebelumnya] [play/pause symbol] [Tag berikutnya]. The nav
-        // buttons get an exact width (`add_sized`) and the gap is fixed, so the
-        // cluster's total width is known and the play/pause button always sits
-        // at the column's horizontal center.
-        const NAV_W: f32 = 132.0;
+        // [Tag <] [play/pause symbol] [Tag >]. The nav buttons get an exact
+        // width (`add_sized`) and the gap is fixed, so the cluster's total
+        // width is known and the play/pause button always sits at the column's
+        // horizontal center.
+        const NAV_W: f32 = 76.0;
         const PLAY_W: f32 = 56.0;
         const GAP: f32 = 8.0;
         const CLUSTER_W: f32 = NAV_W + GAP + PLAY_W + GAP + NAV_W;
@@ -1231,12 +1231,10 @@ impl App {
             ui.add_space(pad);
             let prev = ui
                 .add_enabled_ui(can_play, |ui| {
-                    ui.add_sized(
-                        egui::Vec2::new(NAV_W, 24.0),
-                        egui::Button::new("Tag sebelumnya"),
-                    )
+                    ui.add_sized(egui::Vec2::new(NAV_W, 24.0), egui::Button::new("Tag <"))
                 })
-                .inner;
+                .inner
+                .on_hover_text("Tag sebelumnya");
             if prev.clicked() {
                 self.jump_relative(false);
             }
@@ -1245,12 +1243,10 @@ impl App {
             }
             let next = ui
                 .add_enabled_ui(can_play, |ui| {
-                    ui.add_sized(
-                        egui::Vec2::new(NAV_W, 24.0),
-                        egui::Button::new("Tag berikutnya"),
-                    )
+                    ui.add_sized(egui::Vec2::new(NAV_W, 24.0), egui::Button::new("Tag >"))
                 })
-                .inner;
+                .inner
+                .on_hover_text("Tag berikutnya");
             if next.clicked() {
                 self.jump_relative(true);
             }

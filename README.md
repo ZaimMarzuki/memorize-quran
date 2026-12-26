@@ -114,7 +114,7 @@ Saat aplikasi dibuka, surah terakhir (`last_surah`) dimuat dalam keadaan jeda di
   yang punya tag menampilkan penanda `• N tag`.
 - Tekan `T` saat awal ayat dimulai; tekan `Shift+T` untuk menandai bagian lain di ayat
   yang sama (mis. tengah ayat). Tag langsung tersimpan.
-- Klik baris tag, tombol `Tag sebelumnya`/`Tag berikutnya`, atau `↑`/`↓` untuk lompat.
+- Klik baris tag, tombol `Tag <`/`Tag >`, atau `↑`/`↓` untuk lompat.
 - Tombol `Edit` / `Hapus` di baris tag untuk mengubah catatan, nomor ayat, waktu mulai,
   atau menghapus tag (dengan konfirmasi).
 - Ketik di kolom teks (cari, catatan, form) tidak memicu hotkey.
