@@ -504,16 +504,71 @@ impl App {
         }]);
     }
 
-    /// Play/Pause button label: "Putar ulang" at EOF, "Jeda" while playing,
-    /// "Putar" otherwise (including while no surah is open).
-    fn play_label(&self, paused: bool, eof: bool) -> &'static str {
-        if eof {
-            "Putar ulang"
-        } else if self.current.is_some() && !paused {
-            "Jeda"
+    /// Standard play/pause symbol button: a play triangle while paused or at
+    /// EOF (restart), two pause bars while playing. The symbols are painted as
+    /// shapes because the bundled fonts lack the ▶/⏸ glyphs.
+    fn play_pause_button(
+        ui: &mut egui::Ui,
+        paused: bool,
+        eof: bool,
+        enabled: bool,
+    ) -> egui::Response {
+        let size = egui::Vec2::new(56.0, 30.0);
+        let sense = if enabled {
+            egui::Sense::click()
         } else {
-            "Putar"
+            egui::Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(size, sense);
+        let response = if enabled {
+            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            response
+        };
+        if ui.is_rect_visible(rect) {
+            let visuals = ui.style().interact(&response);
+            let painter = ui.painter();
+            painter.rect(
+                rect,
+                visuals.corner_radius,
+                visuals.weak_bg_fill,
+                visuals.bg_stroke,
+                egui::StrokeKind::Inside,
+            );
+            let color = if enabled {
+                visuals.fg_stroke.color
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            let c = rect.center();
+            let s = 7.0;
+            if paused || eof || !enabled {
+                // Play triangle.
+                let points = vec![
+                    c + egui::vec2(-s * 0.62, -s),
+                    c + egui::vec2(-s * 0.62, s),
+                    c + egui::vec2(s * 1.05, 0.0),
+                ];
+                painter.add(egui::Shape::convex_polygon(
+                    points,
+                    color,
+                    egui::Stroke::NONE,
+                ));
+            } else {
+                // Two pause bars.
+                let bar_w = s * 0.5;
+                let gap = s * 0.5;
+                let bar_h = s * 1.9;
+                for dx in [-(gap * 0.5 + bar_w * 0.5), gap * 0.5 + bar_w * 0.5] {
+                    let bar = egui::Rect::from_center_size(
+                        c + egui::vec2(dx, 0.0),
+                        egui::vec2(bar_w, bar_h),
+                    );
+                    painter.rect_filled(bar, egui::CornerRadius::same(2), color);
+                }
+            }
         }
+        response
     }
 
     /// Play/Pause click; at EOF the button restarts the video from 0.
@@ -1158,31 +1213,44 @@ impl App {
         volume: f64,
         mute: bool,
     ) {
-        self.seek_bar(ui, time_pos, duration);
-        ui.add_space(2.0);
-        let display_t = self.dragging_seek.unwrap_or(time_pos);
         let can_play = self.current.is_some();
-        ui.horizontal_wrapped(|ui| {
+        let display_t = self.dragging_seek.unwrap_or(time_pos);
+
+        // Row above the seek bar: a centered transport cluster
+        // [Tag sebelumnya] [play/pause symbol] [Tag berikutnya].
+        const NAV_W: f32 = 124.0;
+        const PLAY_W: f32 = 56.0;
+        const GAP: f32 = 8.0;
+        const CLUSTER_W: f32 = NAV_W + GAP + PLAY_W + GAP + NAV_W;
+        ui.horizontal(|ui| {
+            let pad = ((ui.available_width() - CLUSTER_W) * 0.5).max(0.0);
+            ui.add_space(pad);
             if ui
-                .add_enabled(can_play, egui::Button::new(self.play_label(paused, eof)))
-                .clicked()
-            {
-                self.play_pause_clicked(eof);
-            }
-            if ui
-                .add_enabled(can_play, egui::Button::new("Tag sebelumnya"))
+                .add_enabled(
+                    can_play,
+                    egui::Button::new("Tag sebelumnya").min_size(egui::Vec2::new(NAV_W, 24.0)),
+                )
                 .clicked()
             {
                 self.jump_relative(false);
             }
+            if Self::play_pause_button(ui, paused, eof, can_play).clicked() {
+                self.play_pause_clicked(eof);
+            }
             if ui
-                .add_enabled(can_play, egui::Button::new("Tag berikutnya"))
+                .add_enabled(
+                    can_play,
+                    egui::Button::new("Tag berikutnya").min_size(egui::Vec2::new(NAV_W, 24.0)),
+                )
                 .clicked()
             {
                 self.jump_relative(true);
             }
-            ui.separator();
+        });
 
+        self.seek_bar(ui, time_pos, duration);
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
             ui.label("Kecepatan");
             let mut speed = self.settings.speed;
             egui::ComboBox::from_id_salt("speed_combo")
@@ -1206,8 +1274,7 @@ impl App {
             if ui.selectable_label(mute, mute_label).clicked() {
                 self.toggle_mute();
             }
-        });
-        ui.horizontal(|ui| {
+            ui.separator();
             if ui.button("Layar penuh").clicked() {
                 self.toggle_fullscreen(ui.ctx());
             }
@@ -1221,8 +1288,8 @@ impl App {
         });
     }
 
-    /// Thin control bar shown in fullscreen: play/pause, seek bar, time label
-    /// and the active-loop indicator.
+    /// Thin fullscreen control bar: time label (left), play/pause symbol
+    /// (center) and the active-loop indicator (right), all above the seek bar.
     fn fullscreen_controls(
         &mut self,
         ui: &mut egui::Ui,
@@ -1231,25 +1298,54 @@ impl App {
         paused: bool,
         eof: bool,
     ) {
-        self.seek_bar(ui, time_pos, duration);
+        let can_play = self.current.is_some();
         let display_t = self.dragging_seek.unwrap_or(time_pos);
-        ui.horizontal(|ui| {
-            let can_play = self.current.is_some();
-            if ui
-                .add_enabled(can_play, egui::Button::new(self.play_label(paused, eof)))
-                .clicked()
-            {
-                self.play_pause_clicked(eof);
-            }
-            ui.label(format!(
-                "{} / {}",
-                format_time(display_t),
-                format_time(duration)
-            ));
-            if let Some(text) = self.loop_indicator_text() {
-                ui.label(egui::RichText::new(text).strong());
-            }
-        });
+        let row_size = egui::Vec2::new(ui.available_width(), 30.0);
+        let (row_rect, _) = ui.allocate_exact_size(row_size, egui::Sense::hover());
+        let left_rect = egui::Rect::from_min_max(
+            row_rect.min,
+            egui::pos2(row_rect.center().x - 36.0, row_rect.max.y),
+        );
+        let right_rect = egui::Rect::from_min_max(
+            egui::pos2(row_rect.center().x + 36.0, row_rect.min.y),
+            row_rect.max,
+        );
+        let center_rect =
+            egui::Rect::from_center_size(row_rect.center(), egui::Vec2::new(56.0, 30.0));
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(left_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                ui.label(format!(
+                    "{} / {}",
+                    format_time(display_t),
+                    format_time(duration)
+                ));
+            },
+        );
+        let clicked = ui
+            .scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(center_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| Self::play_pause_button(ui, paused, eof, can_play).clicked(),
+            )
+            .inner;
+        if clicked {
+            self.play_pause_clicked(eof);
+        }
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(right_rect)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            |ui| {
+                if let Some(text) = self.loop_indicator_text() {
+                    ui.label(egui::RichText::new(text).strong());
+                }
+            },
+        );
+        self.seek_bar(ui, time_pos, duration);
     }
 
     /// Loop controls under the video area: mode buttons, repeat count, range
