@@ -20,6 +20,7 @@ use crate::surahs::{self, SurahInfo, VideoLibrary};
 use crate::tags::{MAX_NOTE_LEN, Tag, TagBook, round_ms, scan_tag_counts, validate_tag_fields};
 use crate::theme::ThemeChoice;
 use crate::timefmt::{format_tag_time, format_time};
+use crate::translation::{self, ATTRIBUTION, Translation};
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
 
@@ -59,6 +60,12 @@ pub struct App {
     library: VideoLibrary,
     settings: Settings,
     book: Option<TagBook>,
+    /// Indonesian Quran translation, parsed once at startup from the embedded
+    /// `data/terjemahan/NNN.json` files (one per surah).
+    translation: Translation,
+    /// `(surah, ayah)` whose footnote is currently shown under the active
+    /// verse's translation; `None` when collapsed.
+    footnote_open: Option<(u16, u16)>,
     /// Persistent warning shown in the tag panel when the open surah's tag
     /// file was corrupt or unreadable; cleared by the first successful save
     /// (which moves a corrupt file to `.bak`).
@@ -222,6 +229,8 @@ impl App {
             library: VideoLibrary::default(),
             settings: Settings::default(),
             book: None,
+            translation: translation::load(),
+            footnote_open: None,
             tag_warning: None,
             tag_counts: HashMap::new(),
             current: None,
@@ -1522,6 +1531,115 @@ impl App {
         }
     }
 
+    /// Panel directly above the transport controls and below the video: the
+    /// translation of the currently active tagged ayah. Clicking a verse that
+    /// has a footnote toggles it underneath. Colors come from `ui.visuals()`
+    /// only, so the panel follows all four themes.
+    fn translation_panel(&mut self, ui: &mut egui::Ui) {
+        // The active ayah needs the current surah's own playback position and
+        // tag book; `current_time_state` is `None` while a file loads (or no
+        // surah is open), and a missing/rejected translation behaves the same.
+        let active = self
+            .current
+            .zip(self.current_time_state().and_then(|(t, _)| {
+                self.book
+                    .as_ref()
+                    .and_then(|book| book.active_tag(t))
+                    .map(|tag| tag.ayah)
+            }))
+            .and_then(|(surah, ayah)| {
+                let verse = self.translation.verse(surah, ayah)?;
+                Some((surah, ayah, verse))
+            });
+        let Some((surah, ayah, verse)) = active else {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(
+                        "Terjemahan ayat yang sedang diputar akan tampil di sini setelah ayat ditandai.",
+                    )
+                    .weak()
+                    .italics(),
+                )
+                .wrap(),
+            );
+            return;
+        };
+
+        let footnote_open = self.footnote_open == Some((surah, ayah));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(format!("Terjemahan · Ayat {ayah}"))
+                    .small()
+                    .strong(),
+            );
+            // Attribution right-aligned on the header row when it fits next to
+            // the heading, otherwise wrapped onto its own line first: a plain
+            // right-to-left layout would let a too-wide label spill left over
+            // the heading (same guard as the time label in `controls_bar`).
+            let attribution_width = ui
+                .painter()
+                .layout_no_wrap(
+                    ATTRIBUTION.to_string(),
+                    egui::FontId::proportional(11.0),
+                    ui.visuals().weak_text_color(),
+                )
+                .size()
+                .x;
+            if ui.available_size_before_wrap().x < attribution_width + ui.spacing().item_spacing.x {
+                ui.end_row();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(ATTRIBUTION).weak().size(11.0));
+            });
+        });
+
+        let mut toggle_footnote = false;
+        egui::ScrollArea::vertical()
+            .id_salt("terjemahan_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let text = egui::RichText::new(verse.text.as_str())
+                    .size(15.5)
+                    .color(ui.visuals().text_color());
+                if verse.footnote.is_some() {
+                    let hover = if footnote_open {
+                        "Klik untuk menyembunyikan catatan kaki"
+                    } else {
+                        "Klik untuk melihat catatan kaki"
+                    };
+                    let response = ui
+                        .add(egui::Label::new(text).sense(egui::Sense::click()).wrap())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(hover);
+                    if response.clicked() {
+                        toggle_footnote = true;
+                    }
+                } else {
+                    // Without a footnote there is nothing to toggle.
+                    ui.add(egui::Label::new(text).wrap());
+                }
+                if footnote_open && let Some(footnote) = verse.footnote.as_deref() {
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("Catatan kaki: {footnote}"))
+                                .weak()
+                                .italics()
+                                .size(12.5),
+                        )
+                        .wrap(),
+                    );
+                }
+            });
+        if toggle_footnote {
+            self.footnote_open = if footnote_open {
+                None
+            } else {
+                Some((surah, ayah))
+            };
+        }
+    }
+
     fn open_add_form(&mut self) {
         // Defaults come from the current surah's own playback position only;
         // while a new file loads the shared state still holds the previous one.
@@ -1694,6 +1812,8 @@ impl App {
         self.form = None;
         self.confirm_delete = None;
         self.dragging_seek = None;
+        // An open footnote belongs to the previous surah's verse.
+        self.footnote_open = None;
         // Loop state belongs to the previous surah's tags and video.
         self.stop_loop(true);
         self.range_from = None;
@@ -2146,7 +2266,8 @@ impl App {
             // Seek bar, player controls and (outside fullscreen) the loop bar
             // sit at the bottom of the center column, directly under the video
             // area. Bottom panels are allocated bottom-up: loop bar first, then
-            // the controls above it.
+            // the controls above it, then the translation panel so it ends up
+            // directly above the transport row and below the video.
             if self.fullscreen {
                 egui::Panel::bottom("fs_controls")
                     .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 4)))
@@ -2154,6 +2275,12 @@ impl App {
                     .show(ui, |ui| {
                         self.fullscreen_controls(ui, time_pos, duration, paused, eof);
                     });
+                egui::Panel::bottom("terjemahan")
+                    .resizable(false)
+                    .exact_size(96.0)
+                    .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 4)))
+                    .show_separator_line(false)
+                    .show(ui, |ui| self.translation_panel(ui));
             } else {
                 egui::Panel::bottom("loop_bar")
                     .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 4)))
@@ -2167,6 +2294,12 @@ impl App {
                     .show(ui, |ui| {
                         self.controls_bar(ui, time_pos, duration, paused, eof, volume, mute);
                     });
+                egui::Panel::bottom("terjemahan")
+                    .resizable(false)
+                    .exact_size(96.0)
+                    .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 4)))
+                    .show_separator_line(false)
+                    .show(ui, |ui| self.translation_panel(ui));
             }
 
             let current = self

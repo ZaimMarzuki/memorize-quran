@@ -56,6 +56,18 @@ Skrip menjalankan `cargo build --release`, membuat `dist/`, lalu menyalin
 (sebelah `Al-Quran/`) agar `dist/quran-player.exe` menemukan data lewat folder induknya;
 atau jalankan dengan `--data <root>`.
 
+## Struktur repositori
+
+```
+<repo>/
+├─ src/                     kode aplikasi (Rust, egui + libmpv)
+├─ data/terjemahan/         terjemahan Kemenag per surah: NNN.json (nama file = nomor surah)
+├─ tests/                   tes integrasi libmpv
+├─ scripts/make-dist.ps1    pembuat paket dist/
+├─ build.rs                 menyalin libmpv-2.dll + membuat tabel embed terjemahan
+└─ Cargo.toml
+```
+
 ## Struktur data
 
 ```
@@ -123,6 +135,35 @@ Pilihan tema ada di daftar `Tema` pada baris kontrol (di bawah seek bar, setelah
 File `settings.json` lama yang belum punya `"theme"` tetap dimuat dan memakai tema
 Gelap.
 
+### Terjemahan
+
+Terjemahan Al-Quran berbahasa Indonesia (Kementerian Agama RI) tertanam di dalam
+aplikasi dan tampil di panel tepat di bawah video, di atas baris tombol putar (`Tag <` /
+`Tag >`), untuk ayat dari tag yang sedang aktif.
+
+- Sumber: Kementerian Agama RI melalui QuranEnc, edisi `indonesian_affairs` v1.0.1
+  ("Indonesian Translation - Ministry of Religious Affairs").
+- Data diambil dari quran-json (<https://quran-json.risanb.com/>, terjemahan `id-affairs`)
+  dan disimpan per surah di `data/terjemahan/NNN.json`: nama file = nomor surah, satu
+  objek bab (`{"id":N,"verses":[...]}`) per file, apa adanya dari sumbernya.
+- Saat build, `build.rs` membuat tabel `CHAPTER_FILES` di folder `OUT_DIR` yang
+  memasangkan nomor surah (diambil dari nama file) dengan isi `data/terjemahan/NNN.json`
+  lewat `include_bytes!`; tabel itu di-`include!` oleh `src/translation.rs`. Build gagal
+  bila ada file yang hilang. Terjemahan ikut masuk ke exe, jadi tidak perlu disalin ke
+  folder data.
+- Setiap surah divalidasi saat dimuat: `id` bab harus sama dengan nomor surah (nama file),
+  id ayat harus berurutan `1..=n`, dan jumlah ayat harus sama dengan tabel surah. Surah
+  yang gagal validasi tidak ditampilkan sama sekali (panel menampilkan petunjuk biasa),
+  sehingga isi file tidak bisa tertukar dengan surah lain.
+- Panel menampilkan `Terjemahan · Ayat N`, teks terjemahan ayat aktif, dan baris kredit
+  `Terjemahan: Kemenag RI · QuranEnc v1.0.1` di kanan judul. Teks terjemahan tidak
+  diubah; ayat panjang bisa digulir di dalam panel.
+- Ayat yang punya catatan kaki ditandai penanda angka di teksnya (mis. `1)`); klik teks
+  terjemahan untuk membuka/menutup `Catatan kaki: …` di bawahnya.
+- Lisensi: QuranEnc mengizinkan penyebaran ulang terjemahan apa adanya selama sumber dan
+  versinya dicantumkan; karena itu teks terjemahan tidak boleh diubah dan baris kredit di
+  panel harus tetap tampil.
+
 ## Cara pakai
 
 - Klik surah di panel kiri untuk membuka dan memutar (mulai dari `last_position`). Surah
@@ -184,5 +225,5 @@ frame di mesin target. Pada susunan banyak monitor, layar penuh mengisi monitor 
 cargo test
 ```
 
-Unit test untuk tags, surahs, paths, settings, theme, looping, timefmt, dan tes integrasi libmpv
-(butuh `libmpv-2.dll` dan video 001 di `Al-Quran/`).
+Unit test untuk tags, surahs, paths, settings, theme, looping, timefmt, translation, dan
+tes integrasi libmpv (butuh `libmpv-2.dll` dan video 001 di `Al-Quran/`).

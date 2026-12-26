@@ -9,6 +9,7 @@ pub mod surahs;
 pub mod tags;
 pub mod theme;
 pub mod timefmt;
+pub mod translation;
 
 use eframe::egui;
 
