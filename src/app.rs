@@ -1218,10 +1218,13 @@ impl App {
 
         // Row above the seek bar: a centered transport cluster
         // [Tag <] [play/pause symbol] [Tag >]. The nav buttons get an exact
-        // width (`add_sized`) and the gap is fixed, so the cluster's total
-        // width is known and the play/pause button always sits at the column's
-        // horizontal center.
+        // width and the same height as the play/pause button (`add_sized`): a
+        // shorter item placed before the tallest one sits higher than one
+        // placed after it in egui's horizontal row, so equal heights keep all
+        // three on one line. The gap is fixed, so the cluster's total width is
+        // known and the play/pause button always sits at the column's center.
         const NAV_W: f32 = 76.0;
+        const NAV_H: f32 = 30.0; // same as `play_pause_button`'s height
         const PLAY_W: f32 = 56.0;
         const GAP: f32 = 8.0;
         const CLUSTER_W: f32 = NAV_W + GAP + PLAY_W + GAP + NAV_W;
@@ -1231,7 +1234,7 @@ impl App {
             ui.add_space(pad);
             let prev = ui
                 .add_enabled_ui(can_play, |ui| {
-                    ui.add_sized(egui::Vec2::new(NAV_W, 24.0), egui::Button::new("Tag <"))
+                    ui.add_sized(egui::Vec2::new(NAV_W, NAV_H), egui::Button::new("Tag <"))
                 })
                 .inner
                 .on_hover_text("Tag sebelumnya");
@@ -1243,7 +1246,7 @@ impl App {
             }
             let next = ui
                 .add_enabled_ui(can_play, |ui| {
-                    ui.add_sized(egui::Vec2::new(NAV_W, 24.0), egui::Button::new("Tag >"))
+                    ui.add_sized(egui::Vec2::new(NAV_W, NAV_H), egui::Button::new("Tag >"))
                 })
                 .inner
                 .on_hover_text("Tag berikutnya");
