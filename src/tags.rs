@@ -349,12 +349,11 @@ pub fn round_ms(t: f64) -> f64 {
 }
 
 /// Count tags stored in each valid `NNN.json` file under `tags_dir`.
+///
+/// Uses the same parsing and validation as [`TagBook::load`], so a file that
+/// would load as empty-with-warning (wrong version/surah, out-of-range ayah,
+/// duplicate id, over-long note, ...) is not counted.
 pub fn scan_tag_counts(tags_dir: &Path) -> HashMap<u16, usize> {
-    #[derive(Deserialize)]
-    struct CountFile {
-        tags: Vec<serde_json::Value>,
-    }
-
     let mut counts = HashMap::new();
     let Ok(entries) = fs::read_dir(tags_dir) else {
         return counts;
@@ -367,12 +366,18 @@ pub fn scan_tag_counts(tags_dir: &Path) -> HashMap<u16, usize> {
         let Some(surah) = name.strip_suffix(".json").and_then(parse_tag_file_number) else {
             continue;
         };
+        let Some(ayah_count) = crate::surahs::surah_info(surah).map(|info| info.ayah_count) else {
+            continue;
+        };
         let Ok(raw) = fs::read_to_string(entry.path()) else {
             continue;
         };
-        let Ok(file) = serde_json::from_str::<CountFile>(&raw) else {
+        let Ok(file) = serde_json::from_str::<TagFile>(&raw) else {
             continue;
         };
+        if !validate_loaded(&file, surah, ayah_count) {
+            continue;
+        }
         counts.insert(surah, file.tags.len());
     }
     counts
@@ -398,13 +403,19 @@ fn sort_tags(tags: &mut [Tag]) {
     tags.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.id.cmp(&b.id)));
 }
 
-fn validate_input(
+/// Validate raw tag form fields without allocating.
+///
+/// Checks the same rules as `add_tag`/`update_tag` (which additionally trim
+/// and round). The UI uses this to show an inline error and keep `Simpan`
+/// disabled; `duration` is `None` when the current video's duration is not
+/// known yet, in which case the upper bound is not checked.
+pub fn validate_tag_fields(
     ayah_count: u16,
     ayah: u16,
     start: f64,
-    note: Option<String>,
+    note: &str,
     duration: Option<f64>,
-) -> Result<(f64, Option<String>), TagError> {
+) -> Result<(), TagError> {
     if ayah == 0 || ayah > ayah_count {
         return Err(TagError::AyahOutOfRange { max: ayah_count });
     }
@@ -420,15 +431,30 @@ fn validate_input(
     {
         return Err(TagError::StartAfterDuration { duration });
     }
+    if note.trim().chars().count() > MAX_NOTE_LEN {
+        return Err(TagError::NoteTooLong);
+    }
+    Ok(())
+}
+
+fn validate_input(
+    ayah_count: u16,
+    ayah: u16,
+    start: f64,
+    note: Option<String>,
+    duration: Option<f64>,
+) -> Result<(f64, Option<String>), TagError> {
+    validate_tag_fields(
+        ayah_count,
+        ayah,
+        start,
+        note.as_deref().unwrap_or(""),
+        duration,
+    )?;
+    let start = round_ms(start);
     let note = note
         .map(|text| text.trim().to_string())
         .filter(|text| !text.is_empty());
-    if note
-        .as_ref()
-        .is_some_and(|text| text.chars().count() > MAX_NOTE_LEN)
-    {
-        return Err(TagError::NoteTooLong);
-    }
     Ok((start, note))
 }
 
@@ -871,6 +897,94 @@ mod tests {
         assert_eq!(counts.len(), 1);
         assert_eq!(counts.get(&1), Some(&2));
         assert!(scan_tag_counts(&dir.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn scan_tag_counts_ignores_invalid_content() {
+        let dir = tmp();
+        let long_note = "x".repeat(MAX_NOTE_LEN + 1);
+        let cases = [
+            // A syntactically valid `tags` array is not enough: the same
+            // content checks as `TagBook::load` must pass.
+            r#"{"version":2,"surah":2,"tags":[]}"#.to_string(),
+            r#"{"version":1,"surah":3,"tags":[]}"#.to_string(),
+            r#"{"version":1,"surah":2,"tags":[{"id":1,"ayah":999,"start":10.0}]}"#.to_string(),
+            r#"{"version":1,"surah":2,"tags":[{"id":1,"ayah":1,"start":-1.0}]}"#.to_string(),
+            r#"{"version":1,"surah":2,"tags":[{"id":0,"ayah":1,"start":1.0}]}"#.to_string(),
+            r#"{"version":1,"surah":2,"tags":[{"id":1,"ayah":1,"start":1.0},{"id":1,"ayah":2,"start":2.0}]}"#
+                .to_string(),
+            format!(
+                r#"{{"version":1,"surah":2,"tags":[{{"id":1,"ayah":1,"start":1.0,"note":"{long_note}"}}]}}"#
+            ),
+        ];
+        for case in &cases {
+            fs::write(dir.path().join("002.json"), case).unwrap();
+            let counts = scan_tag_counts(dir.path());
+            assert!(
+                !counts.contains_key(&2),
+                "invalid content must not be counted: {case}"
+            );
+        }
+
+        // A file whose contents are valid for surah 2 but stored as another
+        // surah's file is rejected as well (the `surah` field disagrees).
+        fs::write(
+            dir.path().join("003.json"),
+            r#"{"version":1,"surah":2,"tags":[{"id":1,"ayah":1,"start":1.0}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("002.json"),
+            r#"{"version":1,"surah":2,"tags":[{"id":1,"ayah":286,"start":10.0},{"id":2,"ayah":1,"start":20.0}]}"#,
+        )
+        .unwrap();
+        let counts = scan_tag_counts(dir.path());
+        assert_eq!(counts.get(&2), Some(&2));
+        assert!(!counts.contains_key(&3));
+    }
+
+    #[test]
+    fn validate_tag_fields_matches_add_rules() {
+        assert_eq!(
+            validate_tag_fields(7, 0, 1.0, "", None),
+            Err(TagError::AyahOutOfRange { max: 7 })
+        );
+        assert_eq!(
+            validate_tag_fields(7, 8, 1.0, "", None),
+            Err(TagError::AyahOutOfRange { max: 7 })
+        );
+        assert_eq!(
+            validate_tag_fields(7, 1, -0.5, "", None),
+            Err(TagError::StartInvalid)
+        );
+        assert_eq!(
+            validate_tag_fields(7, 1, f64::NAN, "", None),
+            Err(TagError::StartInvalid)
+        );
+        assert_eq!(
+            validate_tag_fields(7, 1, 70.0, "", Some(62.3)),
+            Err(TagError::StartAfterDuration { duration: 62.3 })
+        );
+        // The upper bound applies to the millisecond-rounded value.
+        assert_eq!(validate_tag_fields(7, 1, 62.3004, "", Some(62.3)), Ok(()));
+        assert_eq!(
+            validate_tag_fields(7, 1, 62.301, "", Some(62.3)),
+            Err(TagError::StartAfterDuration { duration: 62.3 })
+        );
+        let too_long = "x".repeat(MAX_NOTE_LEN + 1);
+        assert_eq!(
+            validate_tag_fields(7, 1, 1.0, &too_long, None),
+            Err(TagError::NoteTooLong)
+        );
+        // Without a known duration an existing start above any video length
+        // is accepted (the form/UI does not guess a bound).
+        assert_eq!(validate_tag_fields(7, 1, 100.0, "", None), Ok(()));
+        assert_eq!(
+            validate_tag_fields(7, 7, 62.3, "  tengah  ", Some(62.3)),
+            Ok(())
+        );
+        let max_note = "y".repeat(MAX_NOTE_LEN);
+        assert_eq!(validate_tag_fields(7, 1, 1.0, &max_note, None), Ok(()));
     }
 
     #[test]

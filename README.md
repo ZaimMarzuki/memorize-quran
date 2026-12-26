@@ -87,7 +87,12 @@ Contoh `tags/002.json`:
   karakter.
 - Batas akhir segmen sebuah tag = waktu mulai tag berikutnya; tag terakhir sampai akhir
   video.
-- `last_position` disimpan saat jeda, ganti surah, dan saat aplikasi ditutup.
+- `last_position` disimpan saat jeda, ganti surah, dan saat aplikasi ditutup. Saat surah
+  dibuka, video mulai dari `last_position` bila nilainya ≥ 1 detik dan < durasi − 1;
+  selain itu (termasuk posisi di detik terakhir atau melebihi durasi video) mulai dari 0.
+- File tag yang rusak tidak membuat aplikasi crash: panel tag menampilkan peringatan dan
+  daftar mulai kosong; saat penyimpanan pertama berhasil, file lama dicadangkan ke
+  `NNN.json.bak` lalu ditimpa, dan peringatan hilang.
 
 Contoh `settings.json`:
 
@@ -144,9 +149,19 @@ Panel `Loop:` di bawah kontrol:
 - **Rentang** — mengulang dari tag `dari` sampai sebelum tag `sampai`, atau sampai
   `Akhir video` (mis. satu ayat penuh, beberapa ayat, setengah ayat, atau antar dua tag).
   Seek/lompat ke luar rentang mematikan loop.
-- Pilihan ulangan `×∞`, `×1`, `×3`, `×5`, `×10`: **`×N` berarti bagian itu diputar penuh
+- Pilihan ulangan `∞`, `1×`, `3×`, `5×`, `10×`: **`N×` berarti bagian itu diputar penuh
   N kali, lalu putaran lanjut normal melewati batas akhir**; mode loop otomatis kembali
-  ke `Mati` dengan pesan `Loop selesai (×N)`.
+  ke `Mati` dengan pesan `Loop selesai (N×)`, mis. `Loop selesai (3×)`. Indikator di
+  dekat timeline memakai bentuk yang sama, mis. `Loop: #2 -> #3 3×`.
+
+### Layar penuh
+
+`F`, `F11`, atau tombol `Layar penuh` membuat jendela tanpa bingkai selebar monitor
+utama (menutupi taskbar) dan menyembunyikan panel kiri/kanan; `Esc` mengembalikan
+bingkai, posisi, ukuran, dan panel seperti sebelumnya. Ini emulasi borderless
+(`Decorations(false)` + `AlwaysOnTop` + ukuran monitor), bukan mode fullscreen OS,
+karena `ViewportCommand::Fullscreen` pada eframe/winit 0.38.1 berhenti menampilkan
+frame di mesin target. Pada susunan banyak monitor, layar penuh mengisi monitor utama.
 
 ## Tes
 

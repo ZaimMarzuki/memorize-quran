@@ -153,6 +153,14 @@ pub fn seek_exact(mpv: &Mpv, secs: f64) -> Result<(), MpvError> {
     mpv.command(&["seek", &target, "absolute", "exact"])
 }
 
+/// Whether a saved `last_position` is a usable resume point for a video of
+/// `duration` seconds: at least 1 s in and not within the last second before
+/// the end. A position at/near EOF or beyond the duration (e.g. the video was
+/// replaced by a shorter one) starts from 0 instead.
+pub fn can_resume(pos: f64, duration: f64) -> bool {
+    pos >= 1.0 && pos < duration - 1.0
+}
+
 /// Arm mpv's A-B loop for `iv`, repeating as configured by `repeat`.
 pub fn set_ab_loop(mpv: &Mpv, iv: &LoopInterval, repeat: Repeat) -> Result<(), MpvError> {
     let start = format!("{:.3}", iv.start);
@@ -167,4 +175,27 @@ pub fn clear_ab_loop(mpv: &Mpv) -> Result<(), MpvError> {
     mpv.set_property_string("ab-loop-a", "no")?;
     mpv.set_property_string("ab-loop-b", "no")?;
     mpv.set_property_string("ab-loop-count", "inf")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_resume;
+
+    #[test]
+    fn can_resume_requires_one_second_margins() {
+        assert!(!can_resume(0.0, 62.3));
+        assert!(!can_resume(0.999, 62.3));
+        assert!(can_resume(1.0, 62.3));
+        assert!(can_resume(12.646, 62.3));
+        // Within the last second of the video: start from 0 instead.
+        assert!(!can_resume(61.3, 62.3));
+        assert!(!can_resume(61.8, 62.3));
+        assert!(!can_resume(62.3, 62.3));
+        // Position beyond the current duration (shorter replacement video).
+        assert!(!can_resume(100.0, 59.4));
+        // Very short videos have no usable resume window.
+        assert!(!can_resume(1.0, 1.5));
+        assert!(!can_resume(1.0, 2.0));
+        assert!(can_resume(1.0, 2.5));
+    }
 }

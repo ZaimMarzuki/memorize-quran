@@ -165,11 +165,14 @@ Aturan:
 - **last_position**: disimpan saat pause, ganti surah, dan saat aplikasi ditutup. Saat surah
   dibuka, video mulai dari `last_position` (bila ≥ 1 detik dan < durasi − 1, selain itu 0).
 - **File rusak** (JSON gagal di-parse / tidak valid): jangan crash. Panel tag menampilkan
-  peringatan; daftar mulai kosong. Saat penyimpanan pertama setelah itu, file lama
-  di-backup ke `NNN.json.bak` lalu ditimpa.
+  peringatan (bertahan di panel sampai penyimpanan pertama berhasil; toast singkat tetap
+  muncul saat file dimuat); daftar mulai kosong. Saat penyimpanan pertama setelah itu, file
+  lama di-backup ke `NNN.json.bak` lalu ditimpa.
 - **Validasi form**: `ayah` `1..=jumlah_ayat`; `start ≥ 0` dan `≤ durasi` (bila durasi
   diketahui); `note` ≤ 40 karakter. Input tidak valid → pesan error inline, tombol Simpan
-  nonaktif.
+  nonaktif. Selama durasi surah yang sedang dibuka belum diketahui (file belum selesai
+  dimuat atau gagal dimuat), batas atas tidak dicek, nilai `start` yang ada tidak
+  di-clamp, dan form menampilkan catatan "Durasi video belum diketahui".
 - Semua logika di atas adalah fungsi murni di `tags.rs` dan diuji unit (roundtrip JSON,
   beberapa tag satu ayat, segmen, tag aktif, tie-break, validasi, file rusak, simpan atomik,
   `next_id`).
@@ -185,7 +188,7 @@ Aturan:
   `mpv_render_context_render`, `mpv_render_context_report_swap`, `mpv_render_context_free`.
 - Opsi saat inisialisasi: `vo=libmpv`, `hwdec=auto-safe`, `keep-open=yes`, `osc=no`,
   `input-default-bindings=no`, `input-vo-keyboard=no`, `osd-level=0`, `terminal=no`,
-  `idle=yes`, `hr-seek=yes`.
+  `idle=yes`, `hr-seek=yes`, `volume-max=150` (slider volume 0–150; nilai bawaan mpv 130).
 - **Render ke window**: mpv selalu menggambar ke seluruh FBO target dengan viewport
   miliknya sendiri (tidak menghormati `glViewport` pemanggil), jadi video dirender ke
   **FBO offscreen milik aplikasi** lalu di-blit ke rect area video. Video ditempatkan
@@ -198,7 +201,9 @@ Aturan:
   3. `gl.disable(SCISSOR_TEST)`, bind FBO kita, lalu `mpv_render_context_render` dengan
      `MPV_RENDER_PARAM_API_TYPE = "opengl"`,
      `MPV_RENDER_PARAM_OPENGL_FBO = { fbo: id_fbo, w: width_px, h: height_px }`,
-     `MPV_RENDER_PARAM_FLIP_Y = 0`, lalu `mpv_render_context_report_swap`.
+     `MPV_RENDER_PARAM_FLIP_Y = 1`, lalu `mpv_render_context_report_swap`.
+     (`FLIP_Y = 1` wajib: output FBO mpv menaruh baris atas gambar di baris 0; dengan
+     `FLIP_Y = 0` video tampil terbalik — sudah diverifikasi saat integrasi render.)
   4. `glBlitFramebuffer` dari FBO kita `(0, 0, w, h)` ke framebuffer default di
      `(left_px, from_bottom_px, left_px + w, from_bottom_px + h)` dengan filter LINEAR,
      bind framebuffer default lagi, lalu `gl.enable(SCISSOR_TEST)` (egui_glow memulihkan
@@ -215,11 +220,30 @@ Aturan:
   `MPV_EVENT_SHUTDOWN`, menulis ke `Arc<Mutex<MpvState>>`, lalu `request_repaint()`.
   Properti yang di-observe: `time-pos`, `duration`, `pause`, `eof-reached`, `speed`,
   `volume`, `mute`. UI membaca state ini tiap frame.
+- **Validitas state**: `time_pos`, `duration`, dan `eof` milik mpv hanya dianggap milik
+  surah yang sedang dibuka setelah `MPV_EVENT_FILE_LOADED` untuk file surah itu tiba
+  (`loaded_surah == current`; `open_surah` mereset `loaded_surah` saat memulai muat).
+  Selama file baru belum selesai dimuat — atau bila pemuatannya gagal — state masih berisi
+  nilai surah sebelumnya, jadi app tidak memakainya untuk form tag (clamp/validasi/default
+  "Pakai posisi sekarang"/default "+ Tambah"), label tag aktif di judul, sorotan tag aktif
+  di daftar tag, aktivasi loop (`activate_loop`/`ensure_range_defaults`, tombol loop
+  nonaktif), stamping `T`/`Shift+T`, lompat relatif, seek panah, seek bar/waktu, maupun
+  pemutaran ulang saat EOF: judul menampilkan "–", waktu/seek bar 0, dan form berjalan
+  tanpa batas durasi.
+- **Kesalahan render**: error pertama `create_target`/`mpv_render_context_render` dalam
+  satu rentang gagal dicatat ke stderr sekali dan ditampilkan sebagai toast
+  "Gagal merender video: …" (dengan repaint agar toast pasti muncul); error diabaikan
+  sampai ada frame yang berhasil dirender lagi.
 - **Perintah**: `loadfile <path> replace`; seek akurat: `["seek", detik, "absolute", "exact"]`;
   play/pause via properti `pause`; speed via `speed`; volume via `volume` / `mute`.
 - **Mulai dari posisi**: sebelum `loadfile`, set properti `start` = posisi resume (0 bila
-  tidak ada), lalu `loadfile`. mpv menangani seek awal sendiri sehingga tidak ada balapan
-  antara loadfile dan seek.
+  tidak ada) **sebagai string waktu** (mis. `"12.500"`; libmpv menolak format double untuk
+  `start`), lalu `loadfile`. mpv menangani seek awal sendiri sehingga tidak ada balapan
+  antara loadfile dan seek. Posisi resume hanya dipakai bila `last_position ≥ 1` dan
+  `< durasi − 1` (lihat 6.4): pada auto-play, setelah `FileLoaded` durasi diperiksa dan
+  bila posisi itu ada di 1 detik terakhir (atau melebihi durasi, mis. video lebih pendek)
+  video di-seek ke 0 lalu tetap diputar; pada pemuatan pause (restore saat aplikasi
+  dibuka), seek ke posisi resume dilakukan setelah durasi diketahui dengan syarat sama.
 - **Akhir video** (`keep-open=yes`): frame terakhir tetap tampil, `eof-reached` true; tombol
   play berubah jadi "Putar ulang" → `seek 0 absolute exact` lalu play.
 - **Ganti surah** (klik surah di daftar): simpan `last_position` surah lama, muat file tag
@@ -246,7 +270,7 @@ Semua loop adalah interval `[mulai, akhir)` dengan `mulai < akhir`.
     Loop = `[start(from), start(to))` atau `[start(from), durasi)` untuk `VideoEnd`.
     Tidak valid bila tag tidak ditemukan, `start(from) ≥ akhir`, atau `from == to`
     (loop tidak diaktifkan, tampil pesan error).
-- `repeat: RepeatCount` = `Inf | N(u32)` (pilihan UI: ∞, 1, 3, 5, 10).
+- `repeat: RepeatCount` = `Inf | N(u32)` (pilihan UI: `∞`, `1×`, `3×`, `5×`, `10×`).
 - **Pemetaan ke permintaan pengguna**:
   - loop 1 ayat penuh: Range `from` = tag awal ayat N, `to` = tag awal ayat N+1 (atau
     `VideoEnd` bila N ayat terakhir).
@@ -275,9 +299,10 @@ Semua loop adalah interval `[mulai, akhir)` dengan `mulai < akhir`.
 - Mengubah `repeat` saat loop aktif langsung memperbarui `ab-loop-count`.
 - **Habisnya ulangan `×N`**: setelah bagian diputar penuh N kali dan putaran berlanjut
   normal melewati `akhir`, mode loop otomatis kembali ke `Off` dan muncul toast
-  "Loop selesai (×N)". Untuk mengulang lagi, aktifkan loop kembali (tombol/`L`); penghitung
-  mulai dari N lagi. Event thread mendeteksinya dari transisi `time-pos` (lompatan kembali
-  ke dekat `mulai` sebanyak N − 1 kali, lalu melewati `akhir`).
+  "Loop selesai (N×)" (mis. "Loop selesai (3×)"). Untuk mengulang lagi, aktifkan loop
+  kembali (tombol/`L`); penghitung mulai dari N lagi. Event thread mendeteksinya dari
+  transisi `time-pos` (lompatan kembali ke dekat `mulai` sebanyak N − 1 kali, lalu
+  melewati `akhir`).
 
 ### 6.7 UI (egui)
 
@@ -311,13 +336,15 @@ Tata letak tiga kolom:
     menyeret; seek exact saat dilepas), label `mm:ss.d / h:mm:ss` (atau `mm:ss / mm:ss`).
   - Kecepatan: pilihan 0.5x, 0.75x, 1x, 1.25x, 1.5x, 2x.
   - Volume slider + mute.
-  - **Loop**: tombol bersegmen `Mati` | `Segmen ini` | `Rentang`; pemilih ulangan `×∞`.
-    - `Segmen ini`: tampil ringkasan "Loop: #2 → #3" (diperbarui mengikuti tag aktif).
+  - **Loop**: tombol bersegmen `Mati` | `Segmen ini` | `Rentang`; pemilih ulangan `∞` /
+    `1×` / `3×` / `5×` / `10×`.
+    - `Segmen ini`: tampil ringkasan "Loop: #2 -> #3" (diperbarui mengikuti tag aktif;
+      panah ASCII karena font bawaan tidak punya "→").
     - `Rentang`: pemilih `dari [#2 · Ayat 2 · 01:04.8 ▾] sampai [#3 · Ayat 3 · 01:40.0 ▾]`;
       opsi `to` = semua tag + "Akhir video"; default `from` = tag aktif (atau tag pertama),
       `to` = tag setelah `from` (atau Akhir video). Bila tidak valid → pesan error dan loop
       tidak aktif.
-  - Indikator di dekat timeline saat loop aktif: "Loop: #2 → #3 ×3".
+  - Indikator di dekat timeline saat loop aktif: "Loop: #2 -> #3 3×".
 - **Panel kanan (Tag)**:
   - Daftar tag urut waktu; nomor baris `#1, #2, …` (urutan tampilan). Tiap baris:
     `#2  Ayat 2 · tengah   01:25.100  ✎ 🗑` (catatan ditampilkan bila ada). Klik baris =
@@ -332,10 +359,17 @@ Tata letak tiga kolom:
   - Edit: form inline yang sama, terisi data tag, plus tombol "Pakai posisi sekarang".
   - Bila tag kosong: petunjuk "Belum ada tag. Tekan T saat awal ayat dimulai; Shift+T untuk
     menandai bagian lain di ayat yang sama."
-- **Layar penuh** (F / F11, Esc keluar): layar penuh OS tanpa bingkai lewat
-  `egui::ViewportCommand::Fullscreen(true)` (menutupi taskbar; F dan F11 sama). Panel kiri
-  dan kanan disembunyikan; video mengisi window; tetap ada bilah atas tipis (nama surah ·
-  tag aktif) dan bilah kontrol tipis. Keluar fullscreen mengembalikan status panel.
+- **Layar penuh** (F / F11, Esc keluar): emulasi borderless, bukan
+  `ViewportCommand::Fullscreen` (mode fullscreen OS pada Windows 11 + eframe/winit 0.38.1
+  berhenti menampilkan frame setelah frame pertama di mesin target — direproduksi juga di
+  aplikasi eframe minimal tanpa kode proyek). Saat masuk, app menyimpan posisi/ukuran
+  jendela dan status maximize, lalu mengirim `Decorations(false)`,
+  `WindowLevel(AlwaysOnTop)`, `OuterPosition(0,0)`, dan `InnerSize(monitor_size)` sehingga
+  jendela menutupi monitor utama termasuk taskbar (F dan F11 sama). Panel kiri dan kanan
+  disembunyikan; video mengisi window; tetap ada bilah atas tipis (nama surah · tag aktif)
+  dan bilah kontrol tipis. Keluar fullscreen mengirim `WindowLevel(Normal)`,
+  `Decorations(true)`, lalu memulihkan posisi, ukuran, dan status maximize semula; panel
+  kembali.
 - **Baris status/toast** di bawah: pesan terakhir ("Tag ayat 2 ditambahkan",
   "Loop #2 → #3 aktif", error). Hilang sendiri setelah ~3 detik.
 
@@ -393,8 +427,9 @@ menetapkan tag terpilih (`selected_tag_id`) ke tag tujuan.
   pemuatan surah terakhir saat aplikasi dibuka yang pause.
 - **Toleransi tag aktif**: EPS = 0,05 detik untuk lookup tag aktif (batas loop tetap
   memakai `start` persis).
-- **Layar penuh**: fullscreen OS sebenarnya (`ViewportCommand::Fullscreen`), F/F11 toggle,
-  Esc keluar; panel kembali setelah keluar.
+- **Layar penuh**: emulasi borderless jendela penuh monitor utama (lihat 6.7) sebagai
+  pengganti `ViewportCommand::Fullscreen` yang macet menampilkan frame di mesin target;
+  F/F11 toggle, Esc keluar; dekorasi, posisi, ukuran, dan panel kembali setelah keluar.
 - **Tag terpilih**: state `selected_tag_id` terpisah dari tag aktif; Delete/Backspace
   menghapus tag terpilih dengan konfirmasi.
 

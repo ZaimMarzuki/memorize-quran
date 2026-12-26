@@ -17,7 +17,7 @@ use crate::player::{self, SharedState, spawn_event_thread};
 use crate::render::VideoRender;
 use crate::settings::{self, Settings};
 use crate::surahs::{self, SurahInfo, VideoLibrary};
-use crate::tags::{MAX_NOTE_LEN, Tag, TagBook, round_ms, scan_tag_counts};
+use crate::tags::{MAX_NOTE_LEN, Tag, TagBook, round_ms, scan_tag_counts, validate_tag_fields};
 use crate::timefmt::{format_tag_time, format_time};
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
@@ -58,15 +58,26 @@ pub struct App {
     library: VideoLibrary,
     settings: Settings,
     book: Option<TagBook>,
+    /// Persistent warning shown in the tag panel when the open surah's tag
+    /// file was corrupt or unreadable; cleared by the first successful save
+    /// (which moves a corrupt file to `.bak`).
+    tag_warning: Option<String>,
     /// Tag count per surah for the surah-list indicator; scanned from disk at
     /// startup and refreshed after every successful book save.
     tag_counts: HashMap<u16, usize>,
     current: Option<u16>,
     /// Surah whose file mpv has actually finished loading (updated when
     /// `file_loaded_count` advances), so mpv's state can be attributed to it.
+    /// Reset to `None` whenever `open_surah` starts a new load.
     loaded_surah: Option<u16>,
     search: String,
+    /// Seek position for the paused startup restore, applied once the new
+    /// file's duration is known.
     pending_seek: Option<f64>,
+    /// Resume position passed to mpv's `start` for the current autoplay load
+    /// (`0.0` = none); checked against the loaded duration once known so a
+    /// position at/near EOF restarts from 0.
+    autoplay_resume: f64,
     last_loaded_count: u32,
     selected_tag: Option<u64>,
     form: Option<TagForm>,
@@ -83,6 +94,8 @@ pub struct App {
     /// Seek target previewed while the seek bar is being dragged.
     dragging_seek: Option<f64>,
     fullscreen: bool,
+    /// Window geometry saved while emulated (borderless) fullscreen is active.
+    fullscreen_restore: Option<FullscreenRestore>,
     show_help: bool,
     /// Whether a widget (a TextEdit or a DragValue in edit mode) had keyboard
     /// focus on the previous frame. egui drops that focus on the Escape frame
@@ -94,6 +107,17 @@ pub struct App {
     paused_last_frame: bool,
     /// Last `state.failed` value already shown as a toast.
     last_failed_shown: Option<String>,
+}
+
+/// Window state saved when entering borderless fullscreen on the current
+/// monitor, restored when leaving it.
+struct FullscreenRestore {
+    /// Outer (window) position in egui points, before fullscreen.
+    outer_pos: Option<egui::Pos2>,
+    /// Inner (content) size in egui points, before fullscreen.
+    inner_size: Option<egui::Vec2>,
+    /// Whether the window was maximized before fullscreen.
+    maximized: bool,
 }
 
 /// State of the add/edit tag form shown at the top of the tag panel.
@@ -197,11 +221,13 @@ impl App {
             library: VideoLibrary::default(),
             settings: Settings::default(),
             book: None,
+            tag_warning: None,
             tag_counts: HashMap::new(),
             current: None,
             loaded_surah: None,
             search: String::new(),
             pending_seek: None,
+            autoplay_resume: 0.0,
             last_loaded_count: 0,
             selected_tag: None,
             form: None,
@@ -216,6 +242,7 @@ impl App {
             loop_anchor: None,
             dragging_seek: None,
             fullscreen: false,
+            fullscreen_restore: None,
             show_help: false,
             text_focused_last_frame: false,
             paused_last_frame: false,
@@ -288,6 +315,31 @@ impl App {
         (state.time_pos, state.duration)
     }
 
+    /// Whether mpv's per-file state (`time_pos`, `duration`, `eof`) belongs to
+    /// the surah currently shown. Right after `open_surah` sends `loadfile` —
+    /// and for as long as a failed load leaves the previous file's values in
+    /// place — the shared state still describes the previous surah, so none
+    /// of it may be attributed to the current one.
+    fn state_valid(&self) -> bool {
+        self.current.is_some() && self.loaded_surah == self.current
+    }
+
+    /// `(time_pos, duration)` from mpv, only while they belong to the current
+    /// surah's loaded file.
+    fn current_time_state(&self) -> Option<(f64, f64)> {
+        if !self.state_valid() {
+            return None;
+        }
+        Some(self.time_state())
+    }
+
+    /// Duration of the current surah's loaded file, once known (`> 0.0`).
+    fn current_duration(&self) -> Option<f64> {
+        self.current_time_state()
+            .map(|(_, duration)| duration)
+            .filter(|duration| *duration > 0.0)
+    }
+
     /// Toggle pause (Space / video click / Play button). At EOF the video is
     /// replayed from 0 instead, matching the "Putar ulang" button.
     fn toggle_pause(&self) {
@@ -304,6 +356,9 @@ impl App {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             (state.paused, state.eof)
         };
+        // `eof` from the previous file must not turn a click into a replay
+        // while the next surah is still loading.
+        let eof = eof && self.state_valid();
         if eof {
             let _ = player::seek_exact(mpv, 0.0);
             let _ = mpv.set_property_flag("pause", false);
@@ -312,13 +367,66 @@ impl App {
         let _ = mpv.set_property_flag("pause", !paused);
     }
 
+    /// Toggle fullscreen (F / F11 / button / Esc).
+    ///
+    /// Emulated as a borderless, always-on-top window covering the current
+    /// monitor instead of `ViewportCommand::Fullscreen`, which stops presenting
+    /// frames on the target Windows machine (eframe/winit 0.38.1). The window
+    /// geometry and maximize state are saved on entry and restored on exit.
     fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
-        self.fullscreen = !self.fullscreen;
         // The seek bar lives in another panel in each mode, so a drag that is
         // in progress cannot continue across the switch (its `drag_stopped`
         // would never reach the new widget): drop the preview.
         self.dragging_seek = None;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        if !self.fullscreen {
+            let (outer_pos, inner_size, monitor_size, maximized) = ctx.input(|input| {
+                let viewport = input.viewport();
+                (
+                    viewport.outer_rect.map(|rect| rect.min),
+                    viewport.inner_rect.map(|rect| rect.size()),
+                    viewport.monitor_size,
+                    viewport.maximized.unwrap_or(false),
+                )
+            });
+            self.fullscreen_restore = Some(FullscreenRestore {
+                outer_pos,
+                inner_size,
+                maximized,
+            });
+            if maximized {
+                // A maximized window ignores the position/size commands below.
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
+            // Always-on-top lets the window cover the taskbar too.
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+                egui::WindowLevel::AlwaysOnTop,
+            ));
+            if let Some(monitor_size) = monitor_size {
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(0.0, 0.0)));
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(monitor_size));
+            }
+            self.fullscreen = true;
+        } else {
+            let restore = self.fullscreen_restore.take();
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+                egui::WindowLevel::Normal,
+            ));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+            if let Some(restore) = restore {
+                if restore.maximized {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                } else {
+                    if let Some(pos) = restore.outer_pos {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+                    }
+                    if let Some(size) = restore.inner_size {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                    }
+                }
+            }
+            self.fullscreen = false;
+        }
     }
 
     /// Persist settings; on failure show an error toast.
@@ -448,7 +556,7 @@ impl App {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             (state.time_pos, state.duration, state.eof)
         };
-        if self.loaded_surah != Some(number) || duration <= 0.0 {
+        if !self.state_valid() || duration <= 0.0 {
             return Ok(());
         }
         let Some(book) = self.book.as_mut() else {
@@ -468,6 +576,7 @@ impl App {
         book.save(&paths.tags_dir, video_file.as_deref())
             .map_err(|err| format!("Gagal menyimpan tag surah {number:03}: {err:#}"))?;
         self.tag_counts.insert(number, count);
+        self.tag_warning = None;
         Ok(())
     }
 
@@ -499,6 +608,22 @@ impl App {
         }
     }
 
+    /// Surface the first video render error since the last successful frame
+    /// as a toast (release builds have no console where `eprintln!` would be
+    /// seen).
+    fn sync_render_error(&mut self) {
+        let Some(render) = self.render.as_ref() else {
+            return;
+        };
+        let error = render
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take_new_error();
+        if let Some(detail) = error {
+            self.show_toast(format!("Gagal merender video: {detail}"));
+        }
+    }
+
     /// Persist the current surah's tag book; on failure show an error toast.
     ///
     /// Returns `true` only when the book was written to disk, so callers can
@@ -525,6 +650,7 @@ impl App {
         match result {
             Ok(()) => {
                 self.tag_counts.insert(number, count);
+                self.tag_warning = None;
                 true
             }
             Err(err) => {
@@ -537,7 +663,16 @@ impl App {
     /// Stamp a tag at the current playback position: `T` uses the next ayah,
     /// `Shift+T` keeps the ayah of the active tag (mid-ayah markers).
     fn stamp_tag(&mut self, same_ayah: bool) {
-        let (t, duration) = self.time_state();
+        if self.book.is_none() {
+            return;
+        }
+        // Stamping needs the current surah's own playback position; using the
+        // previous surah's stale `time_pos` would corrupt the new tag book.
+        let Some((t, duration)) = self.current_time_state() else {
+            self.show_toast("Posisi video belum tersedia");
+            return;
+        };
+        let duration = (duration > 0.0).then_some(duration);
         let Some(book) = self.book.as_mut() else {
             return;
         };
@@ -550,7 +685,7 @@ impl App {
             self.show_toast("Sudah ayat terakhir. Pakai Shift+T untuk menandai bagian lain.");
             return;
         }
-        let result = book.add_tag(ayah, t, None, Some(duration));
+        let result = book.add_tag(ayah, t, None, duration);
         match result {
             Ok(id) => {
                 self.selected_tag = Some(id);
@@ -581,7 +716,12 @@ impl App {
     }
 
     fn jump_relative(&mut self, next: bool) {
-        let (t, _) = self.time_state();
+        let Some((t, _)) = self.current_time_state() else {
+            if self.current.is_some() {
+                self.show_toast("Posisi video belum tersedia");
+            }
+            return;
+        };
         let target = self.book.as_ref().and_then(|book| {
             if next {
                 book.next_tag_from(t)
@@ -620,7 +760,13 @@ impl App {
         let Some(mpv) = self.mpv.clone() else {
             return;
         };
-        let (t, duration) = self.time_state();
+        // Loop bounds depend on the current video's duration; a stale value
+        // from the previous surah would arm wrong bounds.
+        let Some((t, duration)) = self.current_time_state().filter(|(_, d)| *d > 0.0) else {
+            self.stop_loop(true);
+            self.show_toast("Durasi video belum diketahui");
+            return;
+        };
         let (computed, active_id) = {
             let Some(book) = self.book.as_ref() else {
                 return;
@@ -672,7 +818,7 @@ impl App {
             let _ = player::seek_exact(&mpv, target_t);
             return;
         }
-        let (_, duration) = self.time_state();
+        let duration = self.current_duration().unwrap_or(0.0);
         let decision = match self.book.as_ref() {
             Some(book) => decide_after_seek(
                 self.loop_mode,
@@ -714,7 +860,14 @@ impl App {
             self.stop_loop(false);
             return;
         }
-        let (t, _) = self.time_state();
+        let t = match self.current_time_state() {
+            Some((t, _)) => t,
+            None if self.current.is_none() => 0.0,
+            None => {
+                self.show_toast("Durasi video belum diketahui");
+                return;
+            }
+        };
         let has_active = self
             .book
             .as_ref()
@@ -732,7 +885,7 @@ impl App {
         if self.loop_mode == LoopMode::Off {
             return;
         }
-        let (_, duration) = self.time_state();
+        let duration = self.current_duration().unwrap_or(0.0);
         let anchor = if matches!(self.loop_mode, LoopMode::Segment) {
             self.loop_anchor
         } else {
@@ -766,7 +919,10 @@ impl App {
         let Some(iv) = self.applied_interval else {
             return;
         };
-        let (t, duration) = self.time_state();
+        // Ignore stale samples from the previous file while a new one loads.
+        let Some((t, duration)) = self.current_time_state() else {
+            return;
+        };
         // A loop that runs to the video end has `end = duration - VIDEO_END_MARGIN`
         // and mpv's `time-pos` tops out at exactly `duration` (EOF), which is not
         // `> end + 0.05` (the tracker's completion threshold). Track a slightly
@@ -796,15 +952,15 @@ impl App {
     /// (end not after start): from = active tag (or first tag), to = the tag
     /// after `from` (or the end of the video).
     fn ensure_range_defaults(&mut self) {
-        let (t, _) = self.time_state();
+        let t = self.current_time_state().map(|(t, _)| t);
         let Some(book) = self.book.as_ref() else {
             self.range_from = None;
             self.range_to = ToPoint::VideoEnd;
             return;
         };
         let Some(from) = self.range_from.filter(|id| book.get(*id).is_some()) else {
-            let from = book
-                .active_tag(t)
+            let from = t
+                .and_then(|t| book.active_tag(t))
                 .map(|tag| tag.id)
                 .or_else(|| book.first_tag_id());
             let to = from
@@ -1099,7 +1255,9 @@ impl App {
     /// Loop controls under the video area: mode buttons, repeat count, range
     /// pickers (in `Rentang` mode) and the active-loop summary.
     fn loop_bar(&mut self, ui: &mut egui::Ui) {
-        let can_loop = self.current.is_some() && self.book.is_some();
+        // Loops need the current surah's duration (segment end / video end) and
+        // its book; while a new file loads, mpv's state is the old surah's.
+        let can_loop = self.current_duration().is_some() && self.book.is_some();
         let tag_choices: Vec<(u64, String)> = self
             .book
             .as_ref()
@@ -1145,12 +1303,8 @@ impl App {
                 }
 
                 let mut repeat = self.repeat;
-                let repeat_text = match self.repeat {
-                    Repeat::Inf => "×∞".to_string(),
-                    repeat => repeat.label(),
-                };
                 egui::ComboBox::from_id_salt("loop_repeat")
-                    .selected_text(repeat_text)
+                    .selected_text(self.repeat.label())
                     .show_ui(ui, |ui| {
                         for option in Repeat::OPTIONS {
                             ui.selectable_value(&mut repeat, option, option.label());
@@ -1212,15 +1366,17 @@ impl App {
     }
 
     fn open_add_form(&mut self) {
-        let (t, _) = self.time_state();
+        // Defaults come from the current surah's own playback position only;
+        // while a new file loads the shared state still holds the previous one.
+        let position = self.current_time_state().map(|(t, _)| t);
         let Some(book) = self.book.as_ref() else {
             return;
         };
-        let ayah = book.next_ayah_for_stamp(t).min(book.ayah_count());
+        let ayah = position.map_or(1, |t| book.next_ayah_for_stamp(t).min(book.ayah_count()));
         self.form = Some(TagForm::Add {
             ayah,
             note: String::new(),
-            start: round_ms(t),
+            start: position.map_or(0.0, round_ms),
             error: None,
         });
     }
@@ -1242,7 +1398,13 @@ impl App {
         let Some(mut form) = self.form.take() else {
             return;
         };
-        let (time_pos, duration) = self.time_state();
+        // Only the current surah's own state may bound or prefill the form.
+        // While a new file loads (or after a failed load) both are `None`, so
+        // existing values are neither clamped to nor validated against the
+        // previous surah's duration.
+        let state = self.current_time_state();
+        let time_pos = state.map(|(t, _)| t);
+        let duration = state.map(|(_, d)| d).filter(|duration| *duration > 0.0);
         let ayah_count = self.book.as_ref().map_or(1, |book| book.ayah_count());
         let outcome = egui::Frame::group(ui.style())
             .show(ui, |ui| {
@@ -1284,7 +1446,7 @@ impl App {
         }
     }
 
-    fn save_form(&mut self, form: TagForm, duration: f64) {
+    fn save_form(&mut self, form: TagForm, duration: Option<f64>) {
         let (id, ayah, note, start) = match &form {
             TagForm::Add {
                 ayah, note, start, ..
@@ -1302,10 +1464,10 @@ impl App {
         };
         let result = match id {
             None => book
-                .add_tag(ayah, start, Some(note), Some(duration))
+                .add_tag(ayah, start, Some(note), duration)
                 .map(|new_id| (new_id, format!("Tag ayat {ayah} disimpan"))),
             Some(id) => book
-                .update_tag(id, ayah, start, Some(note), Some(duration))
+                .update_tag(id, ayah, start, Some(note), duration)
                 .map(|()| (id, "Tag diperbarui".to_string())),
         };
         match result {
@@ -1363,6 +1525,9 @@ impl App {
         } else {
             0.0
         };
+        // The corrupt/unreadable warning stays in the tag panel until the
+        // first successful save (which moves a corrupt file to `.bak`).
+        self.tag_warning = warn.clone();
         if let Some(message) = warn {
             self.show_toast(message);
         }
@@ -1379,6 +1544,9 @@ impl App {
         self.loop_anchor = None;
 
         // (3) Start playback, or load paused and seek once the file is ready.
+        // Until this file's `FileLoaded`, mpv's state still describes the
+        // previous surah's file, so it counts as invalid for the new surah.
+        self.loaded_surah = None;
         if autoplay {
             if let Err(err) = player::open_file(&mpv, &video.path, resume) {
                 self.show_toast(format!(
@@ -1388,12 +1556,16 @@ impl App {
             }
             let _ = mpv.set_property_flag("pause", false);
             self.pending_seek = None;
+            // Checked against the loaded duration once the file is ready: a
+            // resume point in the last second restarts from 0 instead of EOF.
+            self.autoplay_resume = resume;
         } else {
             if let Err(err) = player::open_file(&mpv, &video.path, 0.0) {
                 self.show_toast(format!("Gagal memuat surah {number:03}: {}", err.message()));
             }
             let _ = mpv.set_property_flag("pause", true);
             self.pending_seek = Some(resume);
+            self.autoplay_resume = 0.0;
         }
 
         // (4) Track the current surah.
@@ -1474,6 +1646,13 @@ impl App {
                         }
                     });
                 });
+                // Persistent warning for a corrupt/unreadable tag file: the
+                // toast is brief, but the next save would move the old file to
+                // `.bak` and overwrite it, so keep saying so until then.
+                if let Some(warning) = self.tag_warning.as_deref() {
+                    ui.colored_label(ui.visuals().error_fg_color, warning);
+                    ui.add_space(4.0);
+                }
                 if self.form.is_some() {
                     self.tag_form_ui(ui);
                 }
@@ -1489,8 +1668,12 @@ impl App {
                     return;
                 }
 
-                let (time_pos, _) = self.time_state();
-                let active_id = book.active_tag(time_pos).map(|tag| tag.id);
+                // The active-tag highlight follows mpv's position only while
+                // that position belongs to this surah's loaded file.
+                let active_id = self
+                    .current_time_state()
+                    .and_then(|(time_pos, _)| book.active_tag(time_pos))
+                    .map(|tag| tag.id);
                 let mut jump = None;
                 let mut edit = None;
                 let mut delete = None;
@@ -1679,11 +1862,12 @@ impl App {
             )
         });
 
-        let (time_pos, duration) = self.time_state();
         if space {
             self.toggle_pause();
         }
-        if self.current.is_some() {
+        // Arrow seeks are relative to the current surah's own playback
+        // position; during a load the shared state is still the old file's.
+        if let Some((time_pos, duration)) = self.current_time_state() {
             if shift_left {
                 self.handle_seek((time_pos - 1.0).clamp(0.0, duration));
             }
@@ -1751,7 +1935,7 @@ impl App {
                 return;
             };
 
-            let (time_pos, duration, paused, eof, volume, mute, loaded_count) = {
+            let (mut time_pos, mut duration, paused, mut eof, volume, mute, loaded_count) = {
                 let state = self
                     .shared
                     .lock()
@@ -1767,17 +1951,39 @@ impl App {
                 )
             };
 
-            // The startup restore loads paused at 0 s and seeks to the saved
-            // position once mpv reports the file as loaded.
+            // A new `FileLoaded` marks mpv's state as belonging to the surah
+            // on screen. The paused startup restore seek and the autoplay
+            // resume bound are resolved once the new file's duration is known.
             if loaded_count != self.last_loaded_count {
                 self.last_loaded_count = loaded_count;
                 self.loaded_surah = self.current;
+            }
+            if self.state_valid() && duration > 0.0 {
                 if let Some(pos) = self.pending_seek.take()
-                    && pos >= 1.0
-                    && pos < duration - 1.0
+                    && player::can_resume(pos, duration)
                 {
                     self.handle_seek(pos);
                 }
+                if self.autoplay_resume > 0.0 {
+                    let resume = std::mem::take(&mut self.autoplay_resume);
+                    // A resume point in the last second (or beyond the
+                    // duration, e.g. a shorter replacement video) restarts
+                    // from 0 instead of landing at/near EOF.
+                    if !player::can_resume(resume, duration)
+                        && let Some(mpv) = self.mpv.as_ref()
+                    {
+                        let _ = player::seek_exact(mpv, 0.0);
+                        let _ = mpv.set_property_flag("pause", false);
+                    }
+                }
+            }
+            // While mpv's state belongs to another surah's file (still
+            // loading, or a load that failed), never show or act on it as the
+            // current surah's.
+            if !self.state_valid() {
+                time_pos = 0.0;
+                duration = 0.0;
+                eof = false;
             }
 
             // Seek bar, player controls and (outside fullscreen) the loop bar
@@ -1836,9 +2042,8 @@ impl App {
             };
 
             let label_tag_aktif = match self
-                .book
-                .as_ref()
-                .and_then(|book| book.active_tag(time_pos))
+                .current_time_state()
+                .and_then(|(t, _)| self.book.as_ref().and_then(|book| book.active_tag(t)))
             {
                 Some(tag) => format!(
                     "Ayat {}{}",
@@ -1935,6 +2140,16 @@ impl App {
 }
 
 /// Fields shared by the add and edit tag forms; returns the clicked action.
+///
+/// `time_pos` and `duration` describe the current surah's loaded file; both
+/// are `None` while that file's state is unknown (still loading, or the load
+/// failed). Then the form places no duration bound, "Pakai posisi sekarang"
+/// is disabled and an inline note says the duration is not known yet.
+///
+/// The start field never clamps its existing value on display
+/// (`clamp_existing_to_range(false)`), so opening the edit form cannot
+/// silently rewrite a tag's time; invalid values are reported inline and
+/// keep "Simpan" disabled.
 #[allow(clippy::too_many_arguments)]
 fn tag_form_fields(
     ui: &mut egui::Ui,
@@ -1944,8 +2159,8 @@ fn tag_form_fields(
     start: &mut f64,
     error: &mut Option<String>,
     ayah_count: u16,
-    time_pos: f64,
-    duration: f64,
+    time_pos: Option<f64>,
+    duration: Option<f64>,
 ) -> FormAction {
     let mut action = FormAction::None;
     ui.strong(title);
@@ -1978,31 +2193,53 @@ fn tag_form_fields(
     }
     ui.label("Mulai (detik)");
     ui.horizontal(|ui| {
-        if ui
-            .add(
-                egui::DragValue::new(start)
-                    .speed(0.05)
-                    .fixed_decimals(3)
-                    .range(0.0..=duration.max(0.001))
-                    // See "Nomor ayat": Escape cancels a typed value.
-                    .update_while_editing(false),
-            )
-            .changed()
-        {
+        let mut start_widget = egui::DragValue::new(start)
+            .speed(0.05)
+            .fixed_decimals(3)
+            // Only user edits are clamped (to the known duration, or not at
+            // all when it is unknown); the value on display is left alone.
+            .clamp_existing_to_range(false)
+            // See "Nomor ayat": Escape cancels a typed value.
+            .update_while_editing(false);
+        if let Some(duration) = duration {
+            start_widget = start_widget.range(0.0..=duration);
+        }
+        if ui.add(start_widget).changed() {
             *error = None;
         }
         ui.label(egui::RichText::new(format_tag_time(*start)).weak());
     });
-    if ui.button("Pakai posisi sekarang").clicked() {
+    if duration.is_none() {
+        ui.label(
+            egui::RichText::new("Durasi video belum diketahui; waktu mulai tidak dibatasi durasi.")
+                .weak(),
+        );
+    }
+    if ui
+        .add_enabled(
+            time_pos.is_some(),
+            egui::Button::new("Pakai posisi sekarang"),
+        )
+        .on_disabled_hover_text("Posisi video belum tersedia")
+        .clicked()
+        && let Some(time_pos) = time_pos
+    {
         *start = round_ms(time_pos);
         *error = None;
     }
-    if let Some(message) = error.as_deref() {
+    // Live validity against the current surah's known duration: the error is
+    // shown immediately and "Simpan" stays disabled while the input is bad.
+    let validation_error = validate_tag_fields(ayah_count, *ayah, *start, note, duration)
+        .err()
+        .map(|err| err.message());
+    let shown_error = validation_error.clone().or_else(|| error.clone());
+    if let Some(message) = shown_error.as_deref() {
         let color = ui.visuals().error_fg_color;
         ui.colored_label(color, message);
     }
+    let valid = validation_error.is_none();
     ui.horizontal(|ui| {
-        if ui.button("Simpan").clicked() {
+        if ui.add_enabled(valid, egui::Button::new("Simpan")).clicked() {
             action = FormAction::Save;
         }
         if ui.button("Batal").clicked() {
@@ -2082,6 +2319,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.startup_error.is_none() {
             self.sync_player_state();
+            self.sync_render_error();
             self.check_repeat_exhausted();
             self.hotkeys(ui.ctx());
             if !self.fullscreen {

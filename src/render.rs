@@ -24,7 +24,49 @@ pub struct VideoRender {
     _mpv: Arc<Mpv>,
     rc: Option<RenderContext>,
     target: Option<Target>,
-    pending_error: Option<MpvError>,
+    error: ErrorSlot,
+    /// egui context, kept so the first error can request a repaint and reach
+    /// the UI as a toast.
+    ctx: Option<egui::Context>,
+}
+
+/// First render error of a failing streak.
+///
+/// The first error is logged and handed to the UI once; further failing
+/// frames are ignored until a frame renders successfully again.
+#[derive(Default)]
+struct ErrorSlot {
+    current: Option<String>,
+    delivered: bool,
+}
+
+impl ErrorSlot {
+    /// Record a failing frame. Returns the detail only for the first error of
+    /// the streak, so callers can log it once.
+    fn record(&mut self, detail: String) -> Option<String> {
+        if self.current.is_some() {
+            return None;
+        }
+        self.current = Some(detail.clone());
+        self.delivered = false;
+        Some(detail)
+    }
+
+    /// A frame rendered successfully: clear the streak.
+    fn clear(&mut self) {
+        self.current = None;
+        self.delivered = false;
+    }
+
+    /// The first error of the current streak, at most once, for the UI.
+    fn take_new(&mut self) -> Option<String> {
+        if self.current.is_some() && !self.delivered {
+            self.delivered = true;
+            self.current.clone()
+        } else {
+            None
+        }
+    }
 }
 
 // The render context is only touched on the UI thread through the `Mutex`
@@ -40,15 +82,35 @@ impl VideoRender {
             _mpv: mpv,
             rc: Some(rc),
             target: None,
-            pending_error: None,
+            error: ErrorSlot::default(),
+            ctx: None,
         })
     }
 
+    /// First render error since the last successful frame, once per failing
+    /// streak, for the UI to show. `None` when rendering is fine or the
+    /// error was already handed out.
+    pub fn take_new_error(&mut self) -> Option<String> {
+        self.error.take_new()
+    }
+
     /// Ask egui to repaint whenever mpv has a new frame.
-    pub fn set_repaint(&self, ctx: &egui::Context) {
+    pub fn set_repaint(&mut self, ctx: &egui::Context) {
+        self.ctx = Some(ctx.clone());
         if let Some(rc) = &self.rc {
             let ctx = ctx.clone();
             rc.set_update_callback(Box::new(move || ctx.request_repaint()));
+        }
+    }
+
+    /// Record a render error for the current failing streak; logs the first
+    /// one and asks for a repaint so the UI can surface it as a toast.
+    fn record_error(&mut self, detail: String, log_prefix: &str) {
+        if let Some(first) = self.error.record(detail) {
+            eprintln!("{log_prefix}{first}");
+            if let Some(ctx) = &self.ctx {
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -70,7 +132,7 @@ impl VideoRender {
             match unsafe { create_target(gl, w, h) } {
                 Ok(target) => self.target = Some(target),
                 Err(err) => {
-                    eprintln!("gagal membuat target render video: {err}");
+                    self.record_error(format!("gagal membuat target render video: {err}"), "");
                     // Keep the disable/enable pairing intact for egui's scissoring.
                     unsafe {
                         gl.enable(glow::SCISSOR_TEST);
@@ -95,13 +157,8 @@ impl VideoRender {
             None => Ok(()),
         };
         match render_result {
-            Ok(()) => self.pending_error = None,
-            Err(err) => {
-                if self.pending_error.is_none() {
-                    eprintln!("gagal merender frame video: {err}");
-                }
-                self.pending_error = Some(err);
-            }
+            Ok(()) => self.error.clear(),
+            Err(err) => self.record_error(err.message(), "gagal merender frame video: "),
         }
 
         unsafe {
@@ -206,4 +263,40 @@ unsafe fn create_target(gl: &glow::Context, w: i32, h: i32) -> Result<Target, St
         gl.bind_texture(glow::TEXTURE_2D, None);
     }
     Ok(Target { fbo, tex, w, h })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ErrorSlot;
+
+    #[test]
+    fn error_slot_logs_and_delivers_first_error_once() {
+        let mut slot = ErrorSlot::default();
+        assert_eq!(slot.take_new(), None);
+
+        assert_eq!(
+            slot.record("pertama".to_string()),
+            Some("pertama".to_string())
+        );
+        // Further failing frames of the same streak are ignored.
+        assert_eq!(slot.record("kedua".to_string()), None);
+        assert_eq!(slot.take_new(), Some("pertama".to_string()));
+        // Delivered once; the streak continuing does not re-deliver it.
+        assert_eq!(slot.take_new(), None);
+        assert_eq!(slot.record("ketiga".to_string()), None);
+        assert_eq!(slot.take_new(), None);
+    }
+
+    #[test]
+    fn error_slot_rearms_after_success() {
+        let mut slot = ErrorSlot::default();
+        assert!(slot.record("pertama".to_string()).is_some());
+        assert_eq!(slot.take_new(), Some("pertama".to_string()));
+
+        slot.clear();
+        assert_eq!(slot.take_new(), None);
+
+        assert_eq!(slot.record("lagi".to_string()), Some("lagi".to_string()));
+        assert_eq!(slot.take_new(), Some("lagi".to_string()));
+    }
 }
