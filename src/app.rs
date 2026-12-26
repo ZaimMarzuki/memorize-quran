@@ -72,6 +72,20 @@ struct TagDrag {
     /// so the marker stays under the point where it was grabbed (it does not
     /// jump when the drag starts).
     grab_dx: f32,
+    /// Pointer x (logical points) of the last applied update; `None` until
+    /// the first `dragged()` frame has been applied.
+    last_x: Option<f32>,
+    /// Whether that last applied update used fine (Shift) motion.
+    fine: bool,
+}
+
+/// Whether a `dragged()` frame should recompute the dragged tag's start:
+/// when the pointer moved, or when Shift still matches the mode of the last
+/// applied update (a no-op refresh). A Shift change while the pointer rests
+/// is skipped, so releasing Shift just before the mouse button cannot snap
+/// the tag from the previewed fine position to the raw pointer time.
+fn drag_update_needed(last_x: Option<f32>, last_fine: bool, pointer_x: f32, fine: bool) -> bool {
+    last_x != Some(pointer_x) || fine == last_fine
 }
 
 /// Start time for a tag marker dragged to `raw_time`: `raw_time` normally, or
@@ -1194,9 +1208,9 @@ impl App {
         book.get(drag.id).map(|tag| tag.start)
     }
 
-    /// End a marker drag: when the tag actually moved, refresh an active loop
-    /// for the new bounds, save the book and toast the new start. A failed
-    /// save shows its own error toast from `save_book`.
+    /// End a marker drag: when the tag actually moved, save the book and
+    /// toast the new start, then refresh an active loop for the new bounds. A
+    /// failed save shows its own error toast from `save_book`.
     fn finish_tag_drag(&mut self, drag: TagDrag) {
         let Some((ayah, final_start)) = self
             .book
@@ -1212,17 +1226,19 @@ impl App {
         if delta.abs() < 0.0005 {
             return;
         }
-        self.refresh_loop_after_tag_change();
         if self.save_book() {
             self.show_toast(format!(
                 "Tag ayat {ayah} digeser ke {} ({delta:+.3} dtk)",
                 format_tag_time(final_start)
             ));
         }
+        // After the success toast: when the new bounds invalidate the loop,
+        // its "Loop dimatikan: ..." toast is the one left on screen.
+        self.refresh_loop_after_tag_change();
     }
 
     /// `Alt+←/→` (∓50 ms) and `Alt+Shift+←/→` (∓10 ms): nudge the selected
-    /// tag's start by `delta` seconds, refresh the loop and save.
+    /// tag's start by `delta` seconds, save and refresh the loop.
     fn nudge_selected_tag(&mut self, delta: f64) {
         let Some(id) = self.selected_tag else {
             return;
@@ -1251,7 +1267,6 @@ impl App {
         }
         let final_start = book.get(id).map_or(new_start, |tag| tag.start);
         self.selected_tag = Some(id);
-        self.refresh_loop_after_tag_change();
         if self.save_book() {
             // ASCII arrow: the proportional font has no "→" glyph.
             self.show_toast(format!(
@@ -1260,6 +1275,9 @@ impl App {
                 final_start - old_start
             ));
         }
+        // After the success toast: when the new bounds invalidate the loop,
+        // its "Loop dimatikan: ..." toast is the one left on screen.
+        self.refresh_loop_after_tag_change();
     }
 
     /// Custom seek bar: track, progress fill up to the displayed time, tag
@@ -1312,7 +1330,10 @@ impl App {
                 // Grab a marker on the first dragged frame (`dragged()` is
                 // also true on the `drag_started()` frame); the
                 // `drag_tag.is_none()` check doubles as the fallback grab.
-                if self.drag_tag.is_none() {
+                // While the add/edit form is open the drag falls back to the
+                // normal seek drag, so a tag being edited cannot be moved
+                // under the form's stale snapshot (Simpan would revert it).
+                if self.drag_tag.is_none() && self.form.is_none() {
                     let press_x = ui
                         .input(|i| i.pointer.press_origin())
                         .or_else(|| bar_resp.interact_pointer_pos())
@@ -1331,6 +1352,8 @@ impl App {
                             id,
                             orig_start,
                             grab_dx: marker_x - press_x,
+                            last_x: None,
+                            fine: false,
                         });
                         self.selected_tag = Some(id);
                         self.dragging_seek = None;
@@ -1338,19 +1361,25 @@ impl App {
                 }
                 let fine = ui.input(|i| i.modifiers.shift);
                 if let Some(drag) = self.drag_tag {
-                    if let Some(pos) = bar_resp.interact_pointer_pos() {
+                    if let Some(pos) = bar_resp.interact_pointer_pos()
+                        && drag_update_needed(drag.last_x, drag.fine, pos.x, fine)
+                    {
                         self.drag_tag_to(drag, pos.x, x0, width, duration, fine);
+                        if let Some(updated) = self.drag_tag.as_mut() {
+                            updated.last_x = Some(pos.x);
+                            updated.fine = fine;
+                        }
                     }
                 } else if let Some(pos) = bar_resp.interact_pointer_pos() {
                     self.dragging_seek = Some(pos_from_x(pos.x));
                 }
             } else if bar_resp.drag_stopped() {
                 if let Some(drag) = self.drag_tag.take() {
-                    // Apply the release position too, then commit.
-                    let fine = ui.input(|i| i.modifiers.shift);
-                    if let Some(pos) = bar_resp.interact_pointer_pos() {
-                        self.drag_tag_to(drag, pos.x, x0, width, duration, fine);
-                    }
+                    // Commit the value already applied by the last `dragged()`
+                    // frame instead of re-sampling here: on the release frame
+                    // Shift may already be up (released in the same input
+                    // batch as the mouse button), which would snap the tag
+                    // from the previewed fine value to the raw pointer time.
                     self.finish_tag_drag(drag);
                 } else if let Some(val) = bar_resp
                     .interact_pointer_pos()
@@ -2966,6 +2995,24 @@ mod tests {
         // A zero (or negative) duration collapses the range to 0.
         assert_eq!(dragged_tag_start(10.0, 20.0, 0.0, false), 0.0);
         assert_eq!(dragged_tag_start(10.0, 20.0, -3.0, false), 0.0);
+    }
+
+    #[test]
+    fn drag_update_skips_modifier_change_without_pointer_move() {
+        // Nothing applied yet: always compute on the first dragged frame.
+        assert!(drag_update_needed(None, false, 100.0, false));
+        assert!(drag_update_needed(None, false, 100.0, true));
+        // Pointer moved: recompute with the current Shift mode, even if the
+        // mode differs from the last update.
+        assert!(drag_update_needed(Some(100.0), false, 101.0, false));
+        assert!(drag_update_needed(Some(100.0), true, 101.0, false));
+        assert!(drag_update_needed(Some(100.0), false, 99.5, true));
+        // Pointer rests: same mode re-applies (same value), a Shift change
+        // alone is skipped (no snap on Shift release before mouse-up).
+        assert!(drag_update_needed(Some(100.0), true, 100.0, true));
+        assert!(drag_update_needed(Some(100.0), false, 100.0, false));
+        assert!(!drag_update_needed(Some(100.0), true, 100.0, false));
+        assert!(!drag_update_needed(Some(100.0), false, 100.0, true));
     }
 
     #[test]
