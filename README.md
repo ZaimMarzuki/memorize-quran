@@ -136,7 +136,7 @@ Saat aplikasi dibuka, surah terakhir (`last_surah`) dimuat dalam keadaan jeda di
 | Esc | keluar layar penuh / tutup dialog |
 | M | bisu / suara |
 | [ / ] | kecepatan turun / naik |
-| ? | daftar hotkey |
+| ? | daftar hotkey (bisa juga lewat tombol `?` di baris kontrol) |
 
 ### Loop
 

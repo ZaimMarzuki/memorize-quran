@@ -1285,6 +1285,9 @@ impl App {
             if ui.button("Layar penuh").clicked() {
                 self.toggle_fullscreen(ui.ctx());
             }
+            if ui.button("?").on_hover_text("Bantuan hotkey (?)").clicked() {
+                self.show_help = !self.show_help;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(format!(
                     "{} / {}",
@@ -1347,6 +1350,9 @@ impl App {
                 .max_rect(right_rect)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
             |ui| {
+                if ui.button("?").on_hover_text("Bantuan hotkey (?)").clicked() {
+                    self.show_help = !self.show_help;
+                }
                 if let Some(text) = self.loop_indicator_text() {
                     ui.label(egui::RichText::new(text).strong());
                 }
