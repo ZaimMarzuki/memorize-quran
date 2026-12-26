@@ -18,6 +18,7 @@ use crate::render::VideoRender;
 use crate::settings::{self, Settings};
 use crate::surahs::{self, SurahInfo, VideoLibrary};
 use crate::tags::{MAX_NOTE_LEN, Tag, TagBook, round_ms, scan_tag_counts, validate_tag_fields};
+use crate::theme::ThemeChoice;
 use crate::timefmt::{format_tag_time, format_time};
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
@@ -248,6 +249,10 @@ impl App {
             paused_last_frame: false,
             last_failed_shown: None,
         };
+        // Apply the default theme first so even a startup error screen (when
+        // the data root cannot be resolved, before settings are read) is
+        // themed; `start` re-applies the saved theme once settings are loaded.
+        crate::theme::apply(&cc.egui_ctx, app.settings.theme);
         if let Err(message) = app.start(cc) {
             app.teardown(cc.gl.as_deref());
             app.startup_error = Some(message);
@@ -264,6 +269,9 @@ impl App {
             )
         })?;
         self.settings = settings::load(&paths.settings_file);
+        // Theme before any mpv work, so a libmpv/OpenGL startup error screen
+        // still uses the saved theme.
+        crate::theme::apply(&cc.egui_ctx, self.settings.theme);
         self.tag_counts = scan_tag_counts(&paths.tags_dir);
         self.paths = Some(paths);
         self.library = library;
@@ -1146,14 +1154,30 @@ impl App {
         };
         let handle_x = x0 + frac * width;
 
+        // Colors come from the active theme: the track matches egui's
+        // inactive widget fill (dark grey 60 in the default dark theme, light
+        // grey in the light theme, tinted in the green/blue themes), the
+        // progress fill uses the selection color, and the handle uses the
+        // strong text color (white on dark themes, black on the light theme).
+        // Tag markers stay amber, darkened on light backgrounds for contrast.
+        let visuals = ui.visuals();
+        let track_color = visuals.widgets.inactive.bg_fill;
+        let fill_color = visuals.selection.bg_fill;
+        let handle_color = visuals.strong_text_color();
+        let marker_color = if visuals.dark_mode {
+            egui::Color32::from_rgb(255, 196, 64)
+        } else {
+            egui::Color32::from_rgb(190, 115, 0)
+        };
+
         let painter = ui.painter_at(bar_rect);
         let track_rect =
             egui::Rect::from_center_size(bar_rect.center(), egui::Vec2::new(width, 6.0));
-        painter.rect_filled(track_rect, 3.0, egui::Color32::from_gray(60));
+        painter.rect_filled(track_rect, 3.0, track_color);
         if interactive {
             let fill_rect =
                 egui::Rect::from_min_max(track_rect.min, egui::pos2(handle_x, track_rect.max.y));
-            painter.rect_filled(fill_rect, 3.0, ui.visuals().selection.bg_fill);
+            painter.rect_filled(fill_rect, 3.0, fill_color);
         }
 
         // Tag markers and the tooltip of the nearest marker under the pointer.
@@ -1168,7 +1192,7 @@ impl App {
                         egui::pos2(x, bar_rect.top() + 5.0),
                         egui::pos2(x, bar_rect.bottom() - 5.0),
                     ],
-                    egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 196, 64)),
+                    egui::Stroke::new(2.0, marker_color),
                 );
                 if let Some(hx) = hover_x {
                     let distance = (hx - x).abs();
@@ -1187,11 +1211,7 @@ impl App {
             }
         }
 
-        painter.circle_filled(
-            egui::pos2(handle_x, bar_rect.center().y),
-            7.0,
-            egui::Color32::from_gray(235),
-        );
+        painter.circle_filled(egui::pos2(handle_x, bar_rect.center().y), 7.0, handle_color);
 
         if let Some(text) = hovered_marker {
             bar_resp.on_hover_ui_at_pointer(|ui| {
@@ -1288,12 +1308,40 @@ impl App {
             if ui.button("?").on_hover_text("Bantuan hotkey (?)").clicked() {
                 self.show_help = !self.show_help;
             }
+            ui.separator();
+            ui.label("Tema");
+            let mut theme = self.settings.theme;
+            egui::ComboBox::from_id_salt("theme_combo")
+                .selected_text(theme.label())
+                .show_ui(ui, |ui| {
+                    for option in ThemeChoice::ALL {
+                        ui.selectable_value(&mut theme, option, option.label());
+                    }
+                });
+            if theme != self.settings.theme {
+                self.settings.theme = theme;
+                crate::theme::apply(ui.ctx(), theme);
+                self.save_settings();
+            }
+            // Time label, right-aligned on the row when the remaining space
+            // fits it, otherwise wrapped onto its own line first: a plain
+            // right-to-left layout would let a too-wide label spill left over
+            // the theme combo instead of wrapping.
+            let time_text = format!("{} / {}", format_time(display_t), format_time(duration));
+            let time_width = ui
+                .painter()
+                .layout_no_wrap(
+                    time_text.clone(),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    ui.visuals().text_color(),
+                )
+                .size()
+                .x;
+            if ui.available_size_before_wrap().x < time_width + ui.spacing().item_spacing.x {
+                ui.end_row();
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(format!(
-                    "{} / {}",
-                    format_time(display_t),
-                    format_time(duration)
-                ));
+                ui.label(time_text);
             });
         });
     }

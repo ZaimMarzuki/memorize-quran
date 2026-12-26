@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
+use crate::theme::ThemeChoice;
+
 /// Persistent user settings, stored in `<root>/settings.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
@@ -11,6 +13,10 @@ pub struct Settings {
     pub mute: bool,
     pub speed: f64,
     pub last_surah: Option<u16>,
+    /// Selected color theme. Older `settings.json` files without this field
+    /// load as the default (`Dark`), keeping the previous look.
+    #[serde(default)]
+    pub theme: ThemeChoice,
 }
 
 impl Default for Settings {
@@ -20,6 +26,7 @@ impl Default for Settings {
             mute: false,
             speed: 1.0,
             last_surah: None,
+            theme: ThemeChoice::Dark,
         }
     }
 }
@@ -75,8 +82,26 @@ mod tests {
                 mute: false,
                 speed: 1.0,
                 last_surah: None,
+                theme: ThemeChoice::Dark,
             }
         );
+    }
+
+    #[test]
+    fn legacy_json_without_theme_loads_as_dark() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // The format written before themes existed: no `theme` key at all.
+        fs::write(
+            &path,
+            r#"{"volume":100.0,"mute":false,"speed":1.0,"last_surah":null}"#,
+        )
+        .unwrap();
+
+        let loaded = load(&path);
+
+        assert_eq!(loaded.theme, ThemeChoice::Dark);
+        assert_eq!(loaded, Settings::default());
     }
 
     #[test]
@@ -88,12 +113,16 @@ mod tests {
             mute: true,
             speed: 1.25,
             last_surah: Some(2),
+            theme: ThemeChoice::Blue,
         };
 
         save(&path, &settings).unwrap();
 
         assert_eq!(load(&path), settings);
         assert_eq!(load(&path).last_surah, Some(2));
+        assert_eq!(load(&path).theme, ThemeChoice::Blue);
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("\"theme\": \"blue\""), "raw: {raw}");
         assert!(!dir.path().join("settings.json.tmp").exists());
 
         // Parent folders are created and an existing file is replaced.

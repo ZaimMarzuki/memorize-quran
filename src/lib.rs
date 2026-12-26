@@ -7,6 +7,7 @@ pub mod render;
 pub mod settings;
 pub mod surahs;
 pub mod tags;
+pub mod theme;
 pub mod timefmt;
 
 use eframe::egui;

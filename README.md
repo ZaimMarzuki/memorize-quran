@@ -62,7 +62,7 @@ atau jalankan dengan `--data <root>`.
 <root>/
 ├─ Al-Quran/        video per surah (tidak diubah aplikasi)
 ├─ tags/NNN.json    tag + posisi terakhir per surah (dibuat otomatis)
-└─ settings.json    volume, mute, speed, last_surah (dibuat otomatis)
+└─ settings.json    volume, mute, speed, last_surah, theme (dibuat otomatis)
 ```
 
 Contoh `tags/002.json`:
@@ -101,12 +101,27 @@ Contoh `settings.json`:
   "volume": 100.0,
   "mute": false,
   "speed": 1.0,
-  "last_surah": 1
+  "last_surah": 1,
+  "theme": "dark"
 }
 ```
 
 Saat aplikasi dibuka, surah terakhir (`last_surah`) dimuat dalam keadaan jeda di
 `last_position`-nya.
+
+### Tema
+
+Pilihan tema ada di daftar `Tema` pada baris kontrol (di bawah seek bar, setelah tombol
+`?`). Tema langsung berganti saat dipilih dan tersimpan di `settings.json` lewat field
+`theme`:
+
+- **Gelap** (`"dark"`, bawaan) — tampilan gelap standar.
+- **Terang** (`"light"`) — tampilan terang standar.
+- **Hijau** (`"green"`) — tampilan gelap bernuansa hijau.
+- **Biru** (`"blue"`) — tampilan gelap bernuansa biru.
+
+File `settings.json` lama yang belum punya `"theme"` tetap dimuat dan memakai tema
+Gelap.
 
 ## Cara pakai
 
@@ -169,5 +184,5 @@ frame di mesin target. Pada susunan banyak monitor, layar penuh mengisi monitor 
 cargo test
 ```
 
-Unit test untuk tags, surahs, paths, settings, looping, timefmt, dan tes integrasi libmpv
+Unit test untuk tags, surahs, paths, settings, theme, looping, timefmt, dan tes integrasi libmpv
 (butuh `libmpv-2.dll` dan video 001 di `Al-Quran/`).
