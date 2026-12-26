@@ -29,10 +29,13 @@ const SPEED_OPTIONS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
 /// `(keys, action)` rows of the Hotkey help window. The key column is drawn
 /// in monospace: Hack has the arrow glyphs that the proportional font lacks.
-const HOTKEYS: [(&str, &str); 14] = [
+const HOTKEYS: [(&str, &str); 16] = [
     ("Space", "Putar / jeda"),
     ("← / →", "±5 detik"),
     ("Shift+← / Shift+→", "±1 detik"),
+    // "±" (not "∓"): the proportional font has no U+2213 glyph.
+    ("Alt+← / Alt+→", "geser waktu tag terpilih ±50 ms"),
+    ("Alt+Shift+← / Alt+Shift+→", "geser halus ±10 ms"),
     (", / .", "Frame mundur / maju"),
     ("↑ / ↓", "Tag sebelumnya / berikutnya"),
     ("T", "Tandai ayat berikutnya"),
@@ -48,6 +51,52 @@ const HOTKEYS: [(&str, &str); 14] = [
 
 fn speed_label(speed: f64) -> String {
     format!("{speed}x")
+}
+
+/// Pointer distance (logical points) within which pressing on the seek bar
+/// grabs a tag marker for dragging (slightly larger than the hover radius so
+/// grabbing is easy).
+const MARKER_HIT_RADIUS: f32 = 8.0;
+/// Pointer distance within which hovering shows a tag marker's tooltip and
+/// clicking a marker jumps to (and selects) its tag.
+const MARKER_HOVER_RADIUS: f32 = 6.0;
+
+/// State of an in-progress drag of a tag marker on the seek bar.
+#[derive(Clone, Copy)]
+struct TagDrag {
+    /// Id of the tag being moved.
+    id: u64,
+    /// Tag start when the drag began (for the `Δ` in the tooltip and toast).
+    orig_start: f64,
+    /// `marker_x - press_x` in logical points: added to the pointer position
+    /// so the marker stays under the point where it was grabbed (it does not
+    /// jump when the drag starts).
+    grab_dx: f32,
+}
+
+/// Start time for a tag marker dragged to `raw_time`: `raw_time` normally, or
+/// 0.1× the travel around `orig_start` when `fine` (Shift held); clamped to
+/// `[0, duration]`.
+fn dragged_tag_start(orig_start: f64, raw_time: f64, duration: f64, fine: bool) -> f64 {
+    let target = if fine {
+        orig_start + (raw_time - orig_start) * 0.1
+    } else {
+        raw_time
+    };
+    target.clamp(0.0, duration.max(0.0))
+}
+
+/// Id of the marker nearest to `x` within `max_dist` (inclusive) from
+/// `markers` (`(marker_x, tag_id)`); ties keep the earlier marker.
+fn nearest_marker(x: f32, markers: &[(f32, u64)], max_dist: f32) -> Option<u64> {
+    let mut nearest: Option<(f32, u64)> = None;
+    for &(marker_x, id) in markers {
+        let distance = (x - marker_x).abs();
+        if distance <= max_dist && nearest.is_none_or(|(best, _)| distance < best) {
+            nearest = Some((distance, id));
+        }
+    }
+    nearest.map(|(_, id)| id)
 }
 
 pub struct App {
@@ -101,6 +150,8 @@ pub struct App {
     loop_anchor: Option<u64>,
     /// Seek target previewed while the seek bar is being dragged.
     dragging_seek: Option<f64>,
+    /// Tag marker being dragged on the seek bar (fine-adjusts its start).
+    drag_tag: Option<TagDrag>,
     fullscreen: bool,
     /// Window geometry saved while emulated (borderless) fullscreen is active.
     fullscreen_restore: Option<FullscreenRestore>,
@@ -251,6 +302,7 @@ impl App {
             tracker: RepeatTracker::new(),
             loop_anchor: None,
             dragging_seek: None,
+            drag_tag: None,
             fullscreen: false,
             fullscreen_restore: None,
             show_help: false,
@@ -393,7 +445,11 @@ impl App {
     fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
         // The seek bar lives in another panel in each mode, so a drag that is
         // in progress cannot continue across the switch (its `drag_stopped`
-        // would never reach the new widget): drop the preview.
+        // would never reach the new widget): persist a tag drag at its
+        // current position and drop the seek preview.
+        if let Some(drag) = self.drag_tag.take() {
+            self.finish_tag_drag(drag);
+        }
         self.dragging_seek = None;
         if !self.fullscreen {
             let (outer_pos, inner_size, monitor_size, maximized) = ctx.input(|input| {
@@ -1115,11 +1171,104 @@ impl App {
         ))
     }
 
+    /// Move the dragged tag to the time under the pointer (`pointer_x` in
+    /// screen points) and return the tag's stored (ms-rounded) start, if the
+    /// tag still exists.
+    #[allow(clippy::too_many_arguments)]
+    fn drag_tag_to(
+        &mut self,
+        drag: TagDrag,
+        pointer_x: f32,
+        x0: f32,
+        width: f32,
+        duration: f64,
+        fine: bool,
+    ) -> Option<f64> {
+        let raw = (((pointer_x + drag.grab_dx - x0) / width).clamp(0.0, 1.0) as f64) * duration;
+        let new_start = dragged_tag_start(drag.orig_start, raw, duration, fine);
+        let book = self.book.as_mut()?;
+        let tag = book.get(drag.id)?;
+        let (ayah, note) = (tag.ayah, tag.note.clone());
+        book.update_tag(drag.id, ayah, new_start, note, Some(duration))
+            .ok()?;
+        book.get(drag.id).map(|tag| tag.start)
+    }
+
+    /// End a marker drag: when the tag actually moved, refresh an active loop
+    /// for the new bounds, save the book and toast the new start. A failed
+    /// save shows its own error toast from `save_book`.
+    fn finish_tag_drag(&mut self, drag: TagDrag) {
+        let Some((ayah, final_start)) = self
+            .book
+            .as_ref()
+            .and_then(|book| book.get(drag.id))
+            .map(|tag| (tag.ayah, tag.start))
+        else {
+            return;
+        };
+        let delta = final_start - drag.orig_start;
+        // Stored starts are rounded to milliseconds, so any real change is at
+        // least 0.001 s; everything below half that is "not moved".
+        if delta.abs() < 0.0005 {
+            return;
+        }
+        self.refresh_loop_after_tag_change();
+        if self.save_book() {
+            self.show_toast(format!(
+                "Tag ayat {ayah} digeser ke {} ({delta:+.3} dtk)",
+                format_tag_time(final_start)
+            ));
+        }
+    }
+
+    /// `Alt+←/→` (∓50 ms) and `Alt+Shift+←/→` (∓10 ms): nudge the selected
+    /// tag's start by `delta` seconds, refresh the loop and save.
+    fn nudge_selected_tag(&mut self, delta: f64) {
+        let Some(id) = self.selected_tag else {
+            return;
+        };
+        // Only the current surah's own loaded duration may bound the tag.
+        let Some(duration) = self.current_duration() else {
+            return;
+        };
+        let Some(book) = self.book.as_mut() else {
+            return;
+        };
+        let Some(tag) = book.get(id) else {
+            return;
+        };
+        let (ayah, old_start, note) = (tag.ayah, tag.start, tag.note.clone());
+        let new_start = round_ms((old_start + delta).clamp(0.0, duration));
+        // Already at the bound (clamped, unchanged): no-op.
+        if (new_start - old_start).abs() < 0.0005 {
+            return;
+        }
+        if book
+            .update_tag(id, ayah, new_start, note, Some(duration))
+            .is_err()
+        {
+            return;
+        }
+        let final_start = book.get(id).map_or(new_start, |tag| tag.start);
+        self.selected_tag = Some(id);
+        self.refresh_loop_after_tag_change();
+        if self.save_book() {
+            // ASCII arrow: the proportional font has no "→" glyph.
+            self.show_toast(format!(
+                "Tag ayat {ayah} -> {} ({:+.3} dtk)",
+                format_tag_time(final_start),
+                final_start - old_start
+            ));
+        }
+    }
+
     /// Custom seek bar: track, progress fill up to the displayed time, tag
     /// markers with hover tooltips, and a drag handle. Click or drag seeking
     /// goes through `handle_seek` so active loop rules apply; while dragging,
     /// `dragging_seek` overrides the displayed time until the pointer is
-    /// released.
+    /// released. A drag that starts on a tag marker moves that tag's start
+    /// instead (with Shift held: 0.1× fine motion) and never seeks; clicking
+    /// a marker jumps to and selects its tag.
     fn seek_bar(&mut self, ui: &mut egui::Ui, time_pos: f64, duration: f64) {
         let interactive = duration > 0.0;
         let sense = if interactive {
@@ -1133,13 +1282,77 @@ impl App {
         let width = bar_rect.width().max(1.0);
         let pos_from_x = |x: f32| (((x - x0) / width).clamp(0.0, 1.0) as f64) * duration;
 
+        // Tag marker positions before this frame's interaction: `(x, tag id)`
+        // in tag-list order, for hit-testing a press / click.
+        let markers: Vec<(f32, u64)> = if interactive {
+            self.book
+                .as_ref()
+                .map(|book| {
+                    book.tags()
+                        .iter()
+                        .map(|tag| {
+                            let x = x0 + (tag.start / duration).clamp(0.0, 1.0) as f32 * width;
+                            (x, tag.id)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        // Without a duration there are no markers on the bar (file still
+        // loading, or the load failed), so a drag in progress cannot continue:
+        // commit what was already applied and drop it.
+        if !interactive && let Some(drag) = self.drag_tag.take() {
+            self.finish_tag_drag(drag);
+        }
+
         if interactive {
             if bar_resp.dragged() {
-                if let Some(pos) = bar_resp.interact_pointer_pos() {
+                // Grab a marker on the first dragged frame (`dragged()` is
+                // also true on the `drag_started()` frame); the
+                // `drag_tag.is_none()` check doubles as the fallback grab.
+                if self.drag_tag.is_none() {
+                    let press_x = ui
+                        .input(|i| i.pointer.press_origin())
+                        .or_else(|| bar_resp.interact_pointer_pos())
+                        .map(|pos| pos.x);
+                    if let Some(press_x) = press_x
+                        && let Some(id) = nearest_marker(press_x, &markers, MARKER_HIT_RADIUS)
+                        && let Some(&(marker_x, _)) =
+                            markers.iter().find(|(_, marker_id)| *marker_id == id)
+                        && let Some(orig_start) = self
+                            .book
+                            .as_ref()
+                            .and_then(|book| book.get(id))
+                            .map(|tag| tag.start)
+                    {
+                        self.drag_tag = Some(TagDrag {
+                            id,
+                            orig_start,
+                            grab_dx: marker_x - press_x,
+                        });
+                        self.selected_tag = Some(id);
+                        self.dragging_seek = None;
+                    }
+                }
+                let fine = ui.input(|i| i.modifiers.shift);
+                if let Some(drag) = self.drag_tag {
+                    if let Some(pos) = bar_resp.interact_pointer_pos() {
+                        self.drag_tag_to(drag, pos.x, x0, width, duration, fine);
+                    }
+                } else if let Some(pos) = bar_resp.interact_pointer_pos() {
                     self.dragging_seek = Some(pos_from_x(pos.x));
                 }
             } else if bar_resp.drag_stopped() {
-                if let Some(val) = bar_resp
+                if let Some(drag) = self.drag_tag.take() {
+                    // Apply the release position too, then commit.
+                    let fine = ui.input(|i| i.modifiers.shift);
+                    if let Some(pos) = bar_resp.interact_pointer_pos() {
+                        self.drag_tag_to(drag, pos.x, x0, width, duration, fine);
+                    }
+                    self.finish_tag_drag(drag);
+                } else if let Some(val) = bar_resp
                     .interact_pointer_pos()
                     .map(|pos| pos_from_x(pos.x))
                     .or(self.dragging_seek)
@@ -1151,7 +1364,13 @@ impl App {
                 && let Some(pos) = bar_resp.interact_pointer_pos()
             {
                 self.dragging_seek = None;
-                self.handle_seek(pos_from_x(pos.x));
+                // A click on a marker jumps to that tag (through
+                // `handle_seek`, so loop rules apply) and selects it; any
+                // other click seeks to the clicked position as before.
+                match nearest_marker(pos.x, &markers, MARKER_HOVER_RADIUS) {
+                    Some(id) => self.jump_to_tag(id),
+                    None => self.handle_seek(pos_from_x(pos.x)),
+                }
             }
         }
 
@@ -1190,9 +1409,18 @@ impl App {
         }
 
         // Tag markers and the tooltip of the nearest marker under the pointer.
+        // While a marker is dragged, the live readout below replaces the
+        // hover tooltip.
+        let dragging_tag = self.drag_tag.is_some();
+        let tooltip_layer = bar_resp.layer_id;
         let mut hovered_marker = None;
+        let mut hover_near_marker = false;
         if interactive && let Some(book) = self.book.as_ref() {
-            let hover_x = bar_resp.hover_pos().map(|pos| pos.x);
+            let hover_x = if dragging_tag {
+                None
+            } else {
+                bar_resp.hover_pos().map(|pos| pos.x)
+            };
             let mut nearest: Option<(f32, usize, &Tag)> = None;
             for (index, tag) in book.tags().iter().enumerate() {
                 let x = x0 + (tag.start / duration).clamp(0.0, 1.0) as f32 * width;
@@ -1205,7 +1433,12 @@ impl App {
                 );
                 if let Some(hx) = hover_x {
                     let distance = (hx - x).abs();
-                    if distance <= 6.0 && nearest.is_none_or(|(best, _, _)| distance < best) {
+                    if distance <= MARKER_HIT_RADIUS {
+                        hover_near_marker = true;
+                    }
+                    if distance <= MARKER_HOVER_RADIUS
+                        && nearest.is_none_or(|(best, _, _)| distance < best)
+                    {
                         nearest = Some((distance, index, tag));
                     }
                 }
@@ -1219,11 +1452,48 @@ impl App {
                 ));
             }
         }
+        // Resize cursor while hovering a grabbable marker and while dragging it.
+        if dragging_tag || hover_near_marker {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
 
         painter.circle_filled(egui::pos2(handle_x, bar_rect.center().y), 7.0, handle_color);
 
         if let Some(text) = hovered_marker {
             bar_resp.on_hover_ui_at_pointer(|ui| {
+                ui.label(text);
+                ui.label(
+                    egui::RichText::new("Klik: lompat · Geser: atur waktu (Shift = halus)")
+                        .weak()
+                        .small(),
+                );
+            });
+        }
+
+        // Live readout next to the pointer while a tag marker is dragged.
+        if let Some(drag) = self.drag_tag
+            && let Some(book) = self.book.as_ref()
+            && let Some(index) = book.tags().iter().position(|tag| tag.id == drag.id)
+        {
+            let tag = &book.tags()[index];
+            let mut text = format!(
+                "#{} Ayat {} · {} (Δ {:+.3} dtk)",
+                index + 1,
+                tag.ayah,
+                format_tag_time(tag.start),
+                tag.start - drag.orig_start
+            );
+            if ui.input(|i| i.modifiers.shift) {
+                text.push_str(" · halus");
+            }
+            let _ = egui::Tooltip::always_open(
+                ui.ctx().clone(),
+                tooltip_layer,
+                egui::Id::unique("tag_drag_tip"),
+                egui::PopupAnchor::Pointer,
+            )
+            .gap(12.0)
+            .show(|ui| {
                 ui.label(text);
             });
         }
@@ -1812,6 +2082,7 @@ impl App {
         self.form = None;
         self.confirm_delete = None;
         self.dragging_seek = None;
+        self.drag_tag = None;
         // An open footnote belongs to the previous surah's verse.
         self.footnote_open = None;
         // Loop state belongs to the previous surah's tags and video.
@@ -2095,6 +2366,10 @@ impl App {
         }
         let (
             space,
+            alt_shift_left,
+            alt_shift_right,
+            alt_left,
+            alt_right,
             shift_left,
             shift_right,
             left,
@@ -2113,11 +2388,18 @@ impl App {
             speed_down,
             speed_up,
         ) = ctx.input_mut(|input| {
+            let alt_shift = egui::Modifiers::ALT | egui::Modifiers::SHIFT;
             (
                 input.consume_key(egui::Modifiers::NONE, egui::Key::Space),
-                // Shift+arrows must be consumed before Shift-less arrows:
-                // `consume_key` ignores extra Shift for `Modifiers::NONE`
-                // patterns. Same for Shift+T before T.
+                // Arrows must be consumed from the most specific modifier
+                // combination to the least: `consume_key` matches logically
+                // (extra Shift/Alt are ignored), so a Shift-less or Alt-less
+                // pattern would otherwise swallow Alt+Shift+arrow, Alt+arrow
+                // or Shift+arrow. Same for Shift+T before T.
+                input.consume_key(alt_shift, egui::Key::ArrowLeft),
+                input.consume_key(alt_shift, egui::Key::ArrowRight),
+                input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft),
+                input.consume_key(egui::Modifiers::ALT, egui::Key::ArrowRight),
                 input.consume_key(egui::Modifiers::SHIFT, egui::Key::ArrowLeft),
                 input.consume_key(egui::Modifiers::SHIFT, egui::Key::ArrowRight),
                 input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft),
@@ -2138,6 +2420,22 @@ impl App {
                 input.consume_key(egui::Modifiers::NONE, egui::Key::CloseBracket),
             )
         });
+
+        // Alt+arrows nudge the selected tag's start (Alt+Shift = fine step)
+        // instead of seeking; the specific combinations were consumed above
+        // before the seek arrows.
+        if alt_shift_left {
+            self.nudge_selected_tag(-0.010);
+        }
+        if alt_shift_right {
+            self.nudge_selected_tag(0.010);
+        }
+        if alt_left {
+            self.nudge_selected_tag(-0.050);
+        }
+        if alt_right {
+            self.nudge_selected_tag(0.050);
+        }
 
         if space {
             self.toggle_pause();
@@ -2637,5 +2935,60 @@ impl eframe::App for App {
             }
         }
         self.teardown(gl);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dragged_tag_start_normal_follows_pointer() {
+        assert_eq!(dragged_tag_start(10.0, 12.5, 60.0, false), 12.5);
+        assert_eq!(dragged_tag_start(10.0, 4.25, 60.0, false), 4.25);
+    }
+
+    #[test]
+    fn dragged_tag_start_fine_is_one_tenth_of_travel() {
+        assert_eq!(dragged_tag_start(10.0, 12.5, 60.0, true), 10.25);
+        assert_eq!(dragged_tag_start(10.0, 5.0, 60.0, true), 9.5);
+        // Fine motion keeps the original start when the pointer sits on it.
+        assert_eq!(dragged_tag_start(10.0, 10.0, 60.0, true), 10.0);
+    }
+
+    #[test]
+    fn dragged_tag_start_clamps_to_bounds() {
+        assert_eq!(dragged_tag_start(10.0, -5.0, 60.0, false), 0.0);
+        assert_eq!(dragged_tag_start(10.0, 75.0, 60.0, false), 60.0);
+        // Fine mode can hit the bounds too (0.1× travel is still unbounded).
+        assert_eq!(dragged_tag_start(1.0, -100.0, 60.0, true), 0.0);
+        assert_eq!(dragged_tag_start(59.9, 500.0, 60.0, true), 60.0);
+        // A zero (or negative) duration collapses the range to 0.
+        assert_eq!(dragged_tag_start(10.0, 20.0, 0.0, false), 0.0);
+        assert_eq!(dragged_tag_start(10.0, 20.0, -3.0, false), 0.0);
+    }
+
+    #[test]
+    fn nearest_marker_hit_inside_and_outside_radius() {
+        let markers = [(100.0, 1), (200.0, 2)];
+        assert_eq!(nearest_marker(100.0, &markers, 8.0), Some(1));
+        assert_eq!(nearest_marker(107.5, &markers, 8.0), Some(1));
+        assert_eq!(nearest_marker(92.0, &markers, 8.0), Some(1)); // exactly 8: inclusive
+        assert_eq!(nearest_marker(108.5, &markers, 8.0), None); // 8.5 > 8
+        assert_eq!(nearest_marker(193.0, &markers, 8.0), Some(2));
+        assert_eq!(nearest_marker(191.0, &markers, 8.0), None); // 9 > 8
+
+        assert_eq!(nearest_marker(150.0, &markers, 8.0), None);
+        assert_eq!(nearest_marker(100.0, &[], 8.0), None);
+    }
+
+    #[test]
+    fn nearest_marker_picks_closest_of_overlapping() {
+        let markers = [(100.0, 1), (104.0, 2)];
+        assert_eq!(nearest_marker(101.0, &markers, 8.0), Some(1));
+        assert_eq!(nearest_marker(103.5, &markers, 8.0), Some(2));
+        assert_eq!(nearest_marker(109.0, &markers, 8.0), Some(2)); // only 2 is in range
+        // Equal distance: the earlier marker wins (same as the hover tooltip).
+        assert_eq!(nearest_marker(102.0, &markers, 8.0), Some(1));
     }
 }

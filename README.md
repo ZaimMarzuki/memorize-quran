@@ -171,6 +171,11 @@ aplikasi dan tampil di panel tepat di bawah video, di atas baris tombol putar (`
 - Tekan `T` saat awal ayat dimulai; tekan `Shift+T` untuk menandai bagian lain di ayat
   yang sama (mis. tengah ayat). Tag langsung tersimpan.
 - Klik baris tag, tombol `Tag <`/`Tag >`, atau `↑`/`↓` untuk lompat.
+- Penanda tag di seek bar bisa diklik-lalu-digeser ke kiri/kanan untuk mengatur waktu
+  mulainya (tahan `Shift` saat menggeser untuk gerakan halus 0,1×). Klik penanda tanpa
+  menggeser = lompat ke tag itu sekaligus memilihnya. Tag terpilih juga bisa digeser
+  dengan `Alt+←`/`Alt+→` per 50 ms (`Alt+Shift+←`/`Alt+Shift+→` per 10 ms). Perubahan
+  langsung disimpan; loop yang aktif ikut menyesuaikan.
 - Tombol `Edit` / `Hapus` di baris tag untuk mengubah catatan, nomor ayat, waktu mulai,
   atau menghapus tag (dengan konfirmasi).
 - Ketik di kolom teks (cari, catatan, form) tidak memicu hotkey.
@@ -182,6 +187,8 @@ aplikasi dan tampil di panel tepat di bawah video, di atas baris tombol putar (`
 | Space | putar / jeda (saat video selesai: putar ulang dari awal) |
 | ← / → | mundur / maju 5 detik |
 | Shift+← / Shift+→ | mundur / maju 1 detik |
+| Alt+← / Alt+→ | geser waktu mulai tag terpilih 50 ms ke kiri / kanan |
+| Alt+Shift+← / Alt+Shift+→ | geser halus waktu mulai tag terpilih 10 ms ke kiri / kanan |
 | , / . | frame mundur / maju (jeda dulu) |
 | ↑ / ↓ | tag sebelumnya / berikutnya |
 | T | tandai ayat berikutnya di posisi sekarang |
