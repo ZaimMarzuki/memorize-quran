@@ -40,7 +40,7 @@ const MPV_ERROR_INVALID_PARAMETER: c_int = -4;
 const MPV_ERROR_GENERIC: c_int = -20;
 
 /// Options applied by `Mpv::new` before `mpv_initialize`.
-const DEFAULT_OPTIONS: [(&str, &str); 10] = [
+const DEFAULT_OPTIONS: [(&str, &str); 11] = [
     ("vo", "libmpv"),
     ("hwdec", "auto-safe"),
     ("keep-open", "yes"),
@@ -51,6 +51,8 @@ const DEFAULT_OPTIONS: [(&str, &str); 10] = [
     ("terminal", "no"),
     ("idle", "yes"),
     ("hr-seek", "yes"),
+    // The volume slider goes up to 150; mpv's default maximum is 130.
+    ("volume-max", "150"),
 ];
 
 /// Opaque `mpv_handle` (client.h).

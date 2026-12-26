@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -16,7 +17,7 @@ use crate::player::{self, SharedState, spawn_event_thread};
 use crate::render::VideoRender;
 use crate::settings::{self, Settings};
 use crate::surahs::{self, SurahInfo, VideoLibrary};
-use crate::tags::{MAX_NOTE_LEN, Tag, TagBook, round_ms};
+use crate::tags::{MAX_NOTE_LEN, Tag, TagBook, round_ms, scan_tag_counts};
 use crate::timefmt::{format_tag_time, format_time};
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
@@ -57,6 +58,9 @@ pub struct App {
     library: VideoLibrary,
     settings: Settings,
     book: Option<TagBook>,
+    /// Tag count per surah for the surah-list indicator; scanned from disk at
+    /// startup and refreshed after every successful book save.
+    tag_counts: HashMap<u16, usize>,
     current: Option<u16>,
     /// Surah whose file mpv has actually finished loading (updated when
     /// `file_loaded_count` advances), so mpv's state can be attributed to it.
@@ -85,6 +89,11 @@ pub struct App {
     /// itself, before `App::ui` runs, so the hotkey handler needs the previous
     /// frame's value to know Escape was pressed while typing.
     text_focused_last_frame: bool,
+    /// `state.paused` on the previous frame, to detect the pause transition
+    /// that persists `last_position`.
+    paused_last_frame: bool,
+    /// Last `state.failed` value already shown as a toast.
+    last_failed_shown: Option<String>,
 }
 
 /// State of the add/edit tag form shown at the top of the tag panel.
@@ -111,17 +120,64 @@ enum FormAction {
     Cancel,
 }
 
-fn resolve_paths() -> Option<paths::DataPaths> {
+/// Resolve the data root. On failure the error lists every `Al-Quran`
+/// candidate folder that was checked, in the order `paths::resolve` tries them.
+fn resolve_paths() -> Result<paths::DataPaths, String> {
     let args: Vec<String> = std::env::args().collect();
     let cli = paths::parse_data_arg(&args);
     let env = std::env::var("QURAN_DATA_DIR")
         .ok()
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
-    let exe = std::env::current_exe().ok()?;
-    let exe_dir = exe.parent()?;
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    paths::resolve(cli.as_deref(), env.as_deref(), exe_dir, Some(manifest_dir))
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+
+    let resolved = exe_dir.as_deref().and_then(|exe_dir| {
+        paths::resolve(cli.as_deref(), env.as_deref(), exe_dir, Some(&manifest_dir))
+    });
+    if let Some(found) = resolved {
+        return Ok(found);
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut push = |dir: PathBuf| {
+        if !candidates.contains(&dir) {
+            candidates.push(dir);
+        }
+    };
+    if let Some(cli) = cli {
+        push(cli);
+    }
+    if let Some(env) = env {
+        push(env);
+    }
+    if let Some(exe_dir) = exe_dir {
+        let parent = exe_dir.parent().map(Path::to_path_buf);
+        let grandparent = parent
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
+        push(exe_dir);
+        if let Some(parent) = parent {
+            push(parent);
+        }
+        if let Some(grandparent) = grandparent {
+            push(grandparent);
+        }
+    }
+    push(manifest_dir);
+
+    let mut message = String::from(
+        "Folder data tidak ditemukan. Pastikan folder Al-Quran ada di dekat aplikasi, \
+         atau jalankan dengan --data <folder> / atur QURAN_DATA_DIR. Lokasi yang dicoba:",
+    );
+    for dir in candidates {
+        message.push_str("\n  - ");
+        message.push_str(&dir.join("Al-Quran").display().to_string());
+    }
+    Err(message)
 }
 
 /// Case-insensitive match against the surah name or its decimal number.
@@ -141,6 +197,7 @@ impl App {
             library: VideoLibrary::default(),
             settings: Settings::default(),
             book: None,
+            tag_counts: HashMap::new(),
             current: None,
             loaded_surah: None,
             search: String::new(),
@@ -161,6 +218,8 @@ impl App {
             fullscreen: false,
             show_help: false,
             text_focused_last_frame: false,
+            paused_last_frame: false,
+            last_failed_shown: None,
         };
         if let Err(message) = app.start(cc) {
             app.teardown(cc.gl.as_deref());
@@ -170,11 +229,7 @@ impl App {
     }
 
     fn start(&mut self, cc: &eframe::CreationContext<'_>) -> Result<(), String> {
-        let paths = resolve_paths().ok_or_else(|| {
-            "Folder data tidak ditemukan. Pastikan folder Al-Quran ada di dekat aplikasi \
-             atau jalankan dengan --data <folder>."
-                .to_string()
-        })?;
+        let paths = resolve_paths()?;
         let library = VideoLibrary::scan(&paths.video_dir).map_err(|err| {
             format!(
                 "Gagal membaca folder video {}: {err}",
@@ -182,11 +237,17 @@ impl App {
             )
         })?;
         self.settings = settings::load(&paths.settings_file);
+        self.tag_counts = scan_tag_counts(&paths.tags_dir);
         self.paths = Some(paths);
         self.library = library;
 
         let lib = load_lib().map_err(|err| err.message())?;
         let mpv = Arc::new(Mpv::new(lib).map_err(|err| err.message())?);
+        // Apply the saved playback settings before any file is loaded, so the
+        // volume slider, mute toggle and speed selector show what mpv uses.
+        let _ = mpv.set_property_f64("volume", self.settings.volume);
+        let _ = mpv.set_property_flag("mute", self.settings.mute);
+        let _ = mpv.set_property_f64("speed", self.settings.speed);
         self.mpv = Some(Arc::clone(&mpv));
 
         let get_proc = cc
@@ -227,6 +288,8 @@ impl App {
         (state.time_pos, state.duration)
     }
 
+    /// Toggle pause (Space / video click / Play button). At EOF the video is
+    /// replayed from 0 instead, matching the "Putar ulang" button.
     fn toggle_pause(&self) {
         if self.current.is_none() {
             return;
@@ -234,11 +297,18 @@ impl App {
         let Some(mpv) = self.mpv.as_ref() else {
             return;
         };
-        let paused = self
-            .shared
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .paused;
+        let (paused, eof) = {
+            let state = self
+                .shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            (state.paused, state.eof)
+        };
+        if eof {
+            let _ = player::seek_exact(mpv, 0.0);
+            let _ = mpv.set_property_flag("pause", false);
+            return;
+        }
         let _ = mpv.set_property_flag("pause", !paused);
     }
 
@@ -354,6 +424,81 @@ impl App {
         let _ = mpv.set_property_flag("pause", false);
     }
 
+    /// Persist the current surah's playback position into its tag book.
+    ///
+    /// Only saves when mpv's state actually belongs to the current surah's
+    /// file: right after `loadfile`, `shared` still holds the older video's
+    /// time_pos/duration until the new file's property changes arrive, so
+    /// saving then would overwrite the intermediate surah's position with
+    /// another video's timestamp (or zero the startup-restore position).
+    /// At EOF the position is stored as 0 so the next open starts over
+    /// instead of resuming at the very end. Returns an Indonesian error
+    /// message when writing fails.
+    fn save_last_position(&mut self) -> Result<(), String> {
+        let Some(paths) = self.paths.as_ref() else {
+            return Ok(());
+        };
+        let Some(number) = self.current else {
+            return Ok(());
+        };
+        let (time_pos, duration, eof) = {
+            let state = self
+                .shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            (state.time_pos, state.duration, state.eof)
+        };
+        if self.loaded_surah != Some(number) || duration <= 0.0 {
+            return Ok(());
+        }
+        let Some(book) = self.book.as_mut() else {
+            return Ok(());
+        };
+        let position = if eof {
+            0.0
+        } else {
+            time_pos.clamp(0.0, duration)
+        };
+        book.set_last_position(position);
+        let count = book.tags().len();
+        let video_file = self
+            .library
+            .get(number)
+            .map(|video| video.file_name.clone());
+        book.save(&paths.tags_dir, video_file.as_deref())
+            .map_err(|err| format!("Gagal menyimpan tag surah {number:03}: {err:#}"))?;
+        self.tag_counts.insert(number, count);
+        Ok(())
+    }
+
+    /// Once-per-frame reaction to changes in the shared mpv state: persist
+    /// `last_position` on the pause transition (not on every paused frame) and
+    /// toast each playback failure once.
+    fn sync_player_state(&mut self) {
+        let (paused, failed) = {
+            let state = self
+                .shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            (state.paused, state.failed.clone())
+        };
+        let was_paused = std::mem::replace(&mut self.paused_last_frame, paused);
+        if paused
+            && !was_paused
+            && let Err(message) = self.save_last_position()
+        {
+            self.show_toast(message);
+        }
+        // A new FileLoaded clears `failed`, which re-arms the toast for the
+        // same error text occurring again later.
+        if failed != self.last_failed_shown {
+            if let Some(err) = &failed {
+                self.show_toast(format!("Gagal memutar: {err}"));
+            }
+            self.last_failed_shown = failed;
+        }
+    }
+
     /// Persist the current surah's tag book; on failure show an error toast.
     ///
     /// Returns `true` only when the book was written to disk, so callers can
@@ -362,9 +507,12 @@ impl App {
         let Some(paths) = self.paths.clone() else {
             return false;
         };
+        let Some(number) = self.current else {
+            return false;
+        };
         let Some(video_file) = self
-            .current
-            .and_then(|number| self.library.get(number))
+            .library
+            .get(number)
             .map(|video| video.file_name.clone())
         else {
             return false;
@@ -372,9 +520,13 @@ impl App {
         let Some(book) = self.book.as_mut() else {
             return false;
         };
+        let count = book.tags().len();
         let result = book.save(&paths.tags_dir, Some(&video_file));
         match result {
-            Ok(()) => true,
+            Ok(()) => {
+                self.tag_counts.insert(number, count);
+                true
+            }
             Err(err) => {
                 self.show_toast(format!("Gagal menyimpan tag: {err:#}"));
                 false
@@ -1193,29 +1345,15 @@ impl App {
             return;
         };
 
-        // (1) Remember where the previous surah was left. Only persist when
-        // mpv's state actually belongs to the previous surah's file: right
-        // after `loadfile`, `shared` still holds the older video's
-        // time_pos/duration until the new file's property changes arrive, so
-        // saving then would overwrite the intermediate surah's position with
-        // another video's timestamp (or zero the startup-restore position).
-        if let Some(previous) = self.current
-            && let Some(book) = self.book.as_mut()
-        {
-            let (time_pos, duration) = {
-                let state = self
-                    .shared
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                (state.time_pos, state.duration)
-            };
-            if self.loaded_surah == Some(previous) && duration > 0.0 {
-                book.set_last_position(time_pos.clamp(0.0, duration));
-                let old_file = self.library.get(previous).map(|v| v.file_name.clone());
-                if let Err(err) = book.save(&paths.tags_dir, old_file.as_deref()) {
-                    self.show_toast(format!("Gagal menyimpan tag surah {previous:03}: {err}"));
-                }
-            }
+        // (1) Remember where the previous surah was left. `save_last_position`
+        // only persists when mpv's state actually belongs to the previous
+        // surah's file: right after `loadfile`, `shared` still holds the older
+        // video's time_pos/duration until the new file's property changes
+        // arrive, so saving then would overwrite the intermediate surah's
+        // position with another video's timestamp (or zero the
+        // startup-restore position).
+        if let Err(message) = self.save_last_position() {
+            self.show_toast(message);
         }
 
         // (2) Load the tags and the resume position of the new surah.
@@ -1289,9 +1427,15 @@ impl App {
                         if !query.is_empty() && !matches_search(surah, &query) {
                             continue;
                         }
+                        // U+2022 BULLET (not U+25CF, which Ubuntu-Light lacks)
+                        // renders in the proportional font.
+                        let tag_marker = match self.tag_counts.get(&surah.number) {
+                            Some(&count) if count > 0 => format!(" • {count} tag"),
+                            _ => String::new(),
+                        };
                         let label = format!(
-                            "{:03}  {}  ·  {}",
-                            surah.number, surah.name, surah.ayah_count
+                            "{:03}  {}  ·  {}{}",
+                            surah.number, surah.name, surah.ayah_count, tag_marker
                         );
                         if self.library.get(surah.number).is_some() {
                             let selected = self.current == Some(surah.number);
@@ -1597,9 +1741,13 @@ impl App {
                 ui.heading("Pemutar Al-Quran");
                 ui.add_space(8.0);
                 ui.label(error);
+                ui.add_space(12.0);
+                if ui.button("Tutup").clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
                 return;
             }
-            let (Some(mpv), Some(render)) = (self.mpv.clone(), self.render.clone()) else {
+            let Some(render) = self.render.clone() else {
                 return;
             };
 
@@ -1731,7 +1879,7 @@ impl App {
             });
 
             if resp.clicked() {
-                let _ = mpv.set_property_flag("pause", !paused);
+                self.toggle_pause();
             }
         });
     }
@@ -1933,6 +2081,7 @@ fn tag_row_ui(
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.startup_error.is_none() {
+            self.sync_player_state();
             self.check_repeat_exhausted();
             self.hotkeys(ui.ctx());
             if !self.fullscreen {
@@ -1947,6 +2096,18 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        // Order matters: persist state first, then `teardown` frees the mpv
+        // render context before quitting, joining and destroying the core.
+        if self.startup_error.is_none() {
+            if let Err(message) = self.save_last_position() {
+                eprintln!("{message}");
+            }
+            if let Some(paths) = self.paths.as_ref()
+                && let Err(err) = settings::save(&paths.settings_file, &self.settings)
+            {
+                eprintln!("Gagal menyimpan pengaturan: {err:#}");
+            }
+        }
         self.teardown(gl);
     }
 }
