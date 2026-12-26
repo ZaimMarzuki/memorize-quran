@@ -99,44 +99,46 @@ struct Palette {
 }
 
 impl Palette {
+    /// Base color requested by the user: `#88e788`.
     const GREEN: Self = Self {
-        panel_fill: Color32::from_rgb(0xe8, 0xf2, 0xea),
-        window_fill: Color32::from_rgb(0xf3, 0xfa, 0xf4),
-        border: Color32::from_rgb(0xb7, 0xcf, 0xbf),
-        faint_bg: Color32::from_rgb(0xdc, 0xeb, 0xe0),
-        extreme_bg: Color32::from_rgb(0xfb, 0xfe, 0xfb),
-        selection_bg: Color32::from_rgb(0x3f, 0x94, 0x68),
-        selection_text: Color32::from_rgb(0xf2, 0xfb, 0xf5),
-        accent: Color32::from_rgb(0x2c, 0x7a, 0x54),
-        warn: Color32::from_rgb(0x9a, 0x5b, 0x00),
-        error: Color32::from_rgb(0xb3, 0x26, 0x1e),
-        text: Color32::from_rgb(0x1d, 0x2b, 0x22),
-        widget_bg: Color32::from_rgb(0xd3, 0xe6, 0xd8),
-        button_bg: Color32::from_rgb(0xdc, 0xeb, 0xe0),
-        hover_bg: Color32::from_rgb(0xcd, 0xe3, 0xd4),
-        active_bg: Color32::from_rgb(0xb9, 0xd6, 0xc3),
-        hover_border: Color32::from_rgb(0x5b, 0x8f, 0x72),
-        hover_text: Color32::from_rgb(0x12, 0x20, 0x1a),
+        panel_fill: Color32::from_rgb(0x88, 0xe7, 0x88),
+        window_fill: Color32::from_rgb(0xb2, 0xef, 0xb2),
+        border: Color32::from_rgb(0x62, 0xa6, 0x62),
+        faint_bg: Color32::from_rgb(0x7d, 0xd5, 0x7d),
+        extreme_bg: Color32::from_rgb(0xea, 0xfb, 0xea),
+        selection_bg: Color32::from_rgb(0x2e, 0x7d, 0x32),
+        selection_text: Color32::from_rgb(0xf0, 0xfa, 0xf0),
+        accent: Color32::from_rgb(0x1b, 0x5e, 0x20),
+        warn: Color32::from_rgb(0x7a, 0x4a, 0x00),
+        error: Color32::from_rgb(0x99, 0x1a, 0x14),
+        text: Color32::from_rgb(0x10, 0x2a, 0x14),
+        widget_bg: Color32::from_rgb(0x78, 0xcb, 0x78),
+        button_bg: Color32::from_rgb(0x9d, 0xeb, 0x9d),
+        hover_bg: Color32::from_rgb(0xac, 0xee, 0xac),
+        active_bg: Color32::from_rgb(0x75, 0xc7, 0x75),
+        hover_border: Color32::from_rgb(0x52, 0x8b, 0x52),
+        hover_text: Color32::from_rgb(0x08, 0x1a, 0x0a),
     };
 
+    /// Base color requested by the user: `#90d5ff`.
     const BLUE: Self = Self {
-        panel_fill: Color32::from_rgb(0xe9, 0xf0, 0xfb),
-        window_fill: Color32::from_rgb(0xf4, 0xf8, 0xfe),
-        border: Color32::from_rgb(0xb9, 0xc9, 0xe4),
-        faint_bg: Color32::from_rgb(0xdd, 0xe8, 0xf8),
-        extreme_bg: Color32::from_rgb(0xfc, 0xfd, 0xff),
-        selection_bg: Color32::from_rgb(0x3b, 0x6f, 0xd4),
-        selection_text: Color32::from_rgb(0xf3, 0xf8, 0xff),
-        accent: Color32::from_rgb(0x2c, 0x58, 0xad),
-        warn: Color32::from_rgb(0x9a, 0x5b, 0x00),
-        error: Color32::from_rgb(0xb3, 0x26, 0x1e),
-        text: Color32::from_rgb(0x18, 0x23, 0x35),
-        widget_bg: Color32::from_rgb(0xcd, 0xdc, 0xf3),
-        button_bg: Color32::from_rgb(0xd9, 0xe4, 0xf6),
-        hover_bg: Color32::from_rgb(0xc6, 0xd6, 0xf0),
-        active_bg: Color32::from_rgb(0xb0, 0xc5, 0xe8),
-        hover_border: Color32::from_rgb(0x5e, 0x80, 0xc0),
-        hover_text: Color32::from_rgb(0x0f, 0x18, 0x29),
+        panel_fill: Color32::from_rgb(0x90, 0xd5, 0xff),
+        window_fill: Color32::from_rgb(0xb7, 0xe4, 0xff),
+        border: Color32::from_rgb(0x65, 0x95, 0xb2),
+        faint_bg: Color32::from_rgb(0x85, 0xc4, 0xeb),
+        extreme_bg: Color32::from_rgb(0xe7, 0xf6, 0xff),
+        selection_bg: Color32::from_rgb(0x1a, 0x5f, 0xb4),
+        selection_text: Color32::from_rgb(0xf0, 0xf8, 0xff),
+        accent: Color32::from_rgb(0x0e, 0x48, 0x96),
+        warn: Color32::from_rgb(0x7a, 0x4a, 0x00),
+        error: Color32::from_rgb(0x99, 0x1a, 0x14),
+        text: Color32::from_rgb(0x0c, 0x20, 0x36),
+        widget_bg: Color32::from_rgb(0x7f, 0xbb, 0xe0),
+        button_bg: Color32::from_rgb(0xa6, 0xdd, 0xff),
+        hover_bg: Color32::from_rgb(0xb3, 0xe3, 0xff),
+        active_bg: Color32::from_rgb(0x79, 0xb3, 0xd6),
+        hover_border: Color32::from_rgb(0x54, 0x7c, 0x94),
+        hover_text: Color32::from_rgb(0x06, 0x14, 0x24),
     };
 
     /// Light-mode visuals tinted with this palette.
@@ -272,6 +274,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn tinted_themes_use_the_requested_base_colors() {
+        assert_eq!(
+            ThemeChoice::Green.visuals().panel_fill,
+            Color32::from_rgb(0x88, 0xe7, 0x88)
+        );
+        assert_eq!(
+            ThemeChoice::Blue.visuals().panel_fill,
+            Color32::from_rgb(0x90, 0xd5, 0xff)
+        );
     }
 
     #[test]
