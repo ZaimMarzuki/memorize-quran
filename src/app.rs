@@ -1217,33 +1217,41 @@ impl App {
         let display_t = self.dragging_seek.unwrap_or(time_pos);
 
         // Row above the seek bar: a centered transport cluster
-        // [Tag sebelumnya] [play/pause symbol] [Tag berikutnya].
-        const NAV_W: f32 = 124.0;
+        // [Tag sebelumnya] [play/pause symbol] [Tag berikutnya]. The nav
+        // buttons get an exact width (`add_sized`) and the gap is fixed, so the
+        // cluster's total width is known and the play/pause button always sits
+        // at the column's horizontal center.
+        const NAV_W: f32 = 132.0;
         const PLAY_W: f32 = 56.0;
         const GAP: f32 = 8.0;
         const CLUSTER_W: f32 = NAV_W + GAP + PLAY_W + GAP + NAV_W;
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
             let pad = ((ui.available_width() - CLUSTER_W) * 0.5).max(0.0);
             ui.add_space(pad);
-            if ui
-                .add_enabled(
-                    can_play,
-                    egui::Button::new("Tag sebelumnya").min_size(egui::Vec2::new(NAV_W, 24.0)),
-                )
-                .clicked()
-            {
+            let prev = ui
+                .add_enabled_ui(can_play, |ui| {
+                    ui.add_sized(
+                        egui::Vec2::new(NAV_W, 24.0),
+                        egui::Button::new("Tag sebelumnya"),
+                    )
+                })
+                .inner;
+            if prev.clicked() {
                 self.jump_relative(false);
             }
             if Self::play_pause_button(ui, paused, eof, can_play).clicked() {
                 self.play_pause_clicked(eof);
             }
-            if ui
-                .add_enabled(
-                    can_play,
-                    egui::Button::new("Tag berikutnya").min_size(egui::Vec2::new(NAV_W, 24.0)),
-                )
-                .clicked()
-            {
+            let next = ui
+                .add_enabled_ui(can_play, |ui| {
+                    ui.add_sized(
+                        egui::Vec2::new(NAV_W, 24.0),
+                        egui::Button::new("Tag berikutnya"),
+                    )
+                })
+                .inner;
+            if next.clicked() {
                 self.jump_relative(true);
             }
         });
