@@ -52,7 +52,9 @@ struct LanguageMeta {
 /// Read and validate `data/terjemahan/languages.json`: a non-empty JSON array
 /// of `{"code", "label", "attribution"}` objects in display order (first =
 /// default fallback), with non-empty fields and unique, path-safe codes.
-/// Any problem fails the build with a clear message.
+/// Codes are compared case-insensitively because they become folder names,
+/// which are case-insensitive on Windows. Any problem fails the build with a
+/// clear message.
 fn read_languages(data_dir: &Path) -> Vec<LanguageMeta> {
     let path = data_dir.join("languages.json");
     println!("cargo:rerun-if-changed=data/terjemahan/languages.json");
@@ -122,9 +124,12 @@ fn read_languages(data_dir: &Path) -> Vec<LanguageMeta> {
                 meta.code
             );
         }
-        if languages.iter().any(|existing| existing.code == meta.code) {
+        if languages
+            .iter()
+            .any(|existing| existing.code.eq_ignore_ascii_case(&meta.code))
+        {
             panic!(
-                "daftar bahasa terjemahan {}: code {:?} duplikat",
+                "daftar bahasa terjemahan {}: code {:?} duplikat (tanpa membedakan huruf besar/kecil)",
                 path.display(),
                 meta.code
             );

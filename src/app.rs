@@ -1864,47 +1864,32 @@ impl App {
 
     /// Panel directly above the transport controls and below the video: the
     /// translation of the currently active tagged ayah in the chosen language.
-    /// The header row holds the language switcher and that language's
-    /// attribution; clicking a verse that has a footnote toggles it underneath.
-    /// Colors come from `ui.visuals()` only, so the panel follows all four
-    /// themes.
+    /// The header row (always shown) holds the heading, the language switcher
+    /// and that language's attribution; clicking a verse that has a footnote
+    /// toggles it underneath. Colors come from `ui.visuals()` only, so the
+    /// panel follows all four themes.
     fn translation_panel(&mut self, ui: &mut egui::Ui) {
         // The active ayah needs the current surah's own playback position and
         // tag book; `current_time_state` is `None` while a file loads (or no
-        // surah is open), and a missing/rejected translation behaves the same.
-        let active = self
+        // surah is open).
+        let active_ayah = self
             .current
             .zip(self.current_time_state().and_then(|(t, _)| {
                 self.book
                     .as_ref()
                     .and_then(|book| book.active_tag(t))
                     .map(|tag| tag.ayah)
-            }))
-            .and_then(|(surah, ayah)| {
-                let verse = self.active_language().verse(surah, ayah)?.clone();
-                Some((surah, ayah, verse))
-            });
-        let Some((surah, ayah, mut verse)) = active else {
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(
-                        "Terjemahan ayat yang sedang diputar akan tampil di sini setelah ayat ditandai.",
-                    )
-                    .weak()
-                    .italics(),
-                )
-                .wrap(),
-            );
-            return;
-        };
+            }));
 
+        // The header row is drawn even without an active ayah, so the language
+        // can always be changed from the panel.
         let mut chosen_lang: Option<String> = None;
         ui.horizontal_wrapped(|ui| {
-            ui.label(
-                egui::RichText::new(format!("Terjemahan · Ayat {ayah}"))
-                    .small()
-                    .strong(),
-            );
+            let heading = match active_ayah {
+                Some((_, ayah)) => format!("Terjemahan · Ayat {ayah}"),
+                None => "Terjemahan".to_string(),
+            };
+            ui.label(egui::RichText::new(heading).small().strong());
             let language = self.active_language();
             let attribution = language.attribution();
             // Right side: the language combo at the far right, then the active
@@ -1973,12 +1958,27 @@ impl App {
             self.settings.translation_lang = code;
             self.footnote_open = None;
             self.save_settings();
-            // Show the newly chosen language in the body of this same frame.
-            match self.active_language().verse(surah, ayah).cloned() {
-                Some(updated) => verse = updated,
-                None => return,
-            }
         }
+
+        // Verse of the active tagged ayah in the (possibly just changed)
+        // selected language. Without an active tag, or when that language's
+        // surah file failed validation, the normal hint is shown instead.
+        let Some((surah, ayah, verse)) = active_ayah.and_then(|(surah, ayah)| {
+            let verse = self.active_language().verse(surah, ayah)?.clone();
+            Some((surah, ayah, verse))
+        }) else {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(
+                        "Terjemahan ayat yang sedang diputar akan tampil di sini setelah ayat ditandai.",
+                    )
+                    .weak()
+                    .italics(),
+                )
+                .wrap(),
+            );
+            return;
+        };
 
         let footnote_open = self.footnote_open == Some((surah, ayah));
         let mut toggle_footnote = false;
