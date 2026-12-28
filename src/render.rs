@@ -10,7 +10,28 @@ use eframe::egui;
 use eframe::egui_glow;
 use eframe::glow::{self, HasContext};
 
+use crate::i18n::{Strings, fill1};
 use crate::mpv::{GetProcAddress, Mpv, MpvError, RenderContext};
+
+/// A video render failure surfaced to the UI as a toast, in the active UI
+/// language via [`RenderError::message`].
+#[derive(Debug, Clone)]
+pub enum RenderError {
+    /// The offscreen framebuffer/texture target could not be created.
+    Target(String),
+    /// libmpv failed to render a frame.
+    Frame(MpvError),
+}
+
+impl RenderError {
+    /// Localized detail message (wrapped by the toast template).
+    pub fn message(&self, strings: &Strings) -> String {
+        match self {
+            RenderError::Target(detail) => fill1(strings.render_target_failed, detail),
+            RenderError::Frame(err) => err.message(strings),
+        }
+    }
+}
 
 struct Target {
     fbo: glow::Framebuffer,
@@ -36,20 +57,20 @@ pub struct VideoRender {
 /// frames are ignored until a frame renders successfully again.
 #[derive(Default)]
 struct ErrorSlot {
-    current: Option<String>,
+    current: Option<RenderError>,
     delivered: bool,
 }
 
 impl ErrorSlot {
-    /// Record a failing frame. Returns the detail only for the first error of
-    /// the streak, so callers can log it once.
-    fn record(&mut self, detail: String) -> Option<String> {
+    /// Record a failing frame. Returns `true` only for the first error of the
+    /// streak, so callers can log it once.
+    fn record(&mut self, error: RenderError) -> bool {
         if self.current.is_some() {
-            return None;
+            return false;
         }
-        self.current = Some(detail.clone());
+        self.current = Some(error);
         self.delivered = false;
-        Some(detail)
+        true
     }
 
     /// A frame rendered successfully: clear the streak.
@@ -59,7 +80,7 @@ impl ErrorSlot {
     }
 
     /// The first error of the current streak, at most once, for the UI.
-    fn take_new(&mut self) -> Option<String> {
+    fn take_new(&mut self) -> Option<RenderError> {
         if self.current.is_some() && !self.delivered {
             self.delivered = true;
             self.current.clone()
@@ -90,7 +111,7 @@ impl VideoRender {
     /// First render error since the last successful frame, once per failing
     /// streak, for the UI to show. `None` when rendering is fine or the
     /// error was already handed out.
-    pub fn take_new_error(&mut self) -> Option<String> {
+    pub fn take_new_error(&mut self) -> Option<RenderError> {
         self.error.take_new()
     }
 
@@ -105,9 +126,15 @@ impl VideoRender {
 
     /// Record a render error for the current failing streak; logs the first
     /// one and asks for a repaint so the UI can surface it as a toast.
-    fn record_error(&mut self, detail: String, log_prefix: &str) {
-        if let Some(first) = self.error.record(detail) {
-            eprintln!("{log_prefix}{first}");
+    fn record_error(&mut self, error: RenderError) {
+        if self.error.record(error) {
+            let first = self
+                .error
+                .current
+                .as_ref()
+                .expect("just recorded")
+                .message(crate::i18n::default_language().strings);
+            eprintln!("{first}");
             if let Some(ctx) = &self.ctx {
                 ctx.request_repaint();
             }
@@ -132,7 +159,7 @@ impl VideoRender {
             match unsafe { create_target(gl, w, h) } {
                 Ok(target) => self.target = Some(target),
                 Err(err) => {
-                    self.record_error(format!("gagal membuat target render video: {err}"), "");
+                    self.record_error(RenderError::Target(err));
                     // Keep the disable/enable pairing intact for egui's scissoring.
                     unsafe {
                         gl.enable(glow::SCISSOR_TEST);
@@ -158,7 +185,7 @@ impl VideoRender {
         };
         match render_result {
             Ok(()) => self.error.clear(),
-            Err(err) => self.record_error(err.message(), "gagal merender frame video: "),
+            Err(err) => self.record_error(RenderError::Frame(err)),
         }
 
         unsafe {
@@ -267,36 +294,77 @@ unsafe fn create_target(gl: &glow::Context, w: i32, h: i32) -> Result<Target, St
 
 #[cfg(test)]
 mod tests {
-    use super::ErrorSlot;
+    use super::{ErrorSlot, RenderError};
+    use crate::i18n;
+    use crate::mpv::MpvError;
+
+    fn id_strings() -> &'static i18n::Strings {
+        i18n::default_language().strings
+    }
+
+    fn en_strings() -> &'static i18n::Strings {
+        i18n::language("en").unwrap().strings
+    }
 
     #[test]
     fn error_slot_logs_and_delivers_first_error_once() {
         let mut slot = ErrorSlot::default();
-        assert_eq!(slot.take_new(), None);
+        assert!(slot.take_new().is_none());
 
-        assert_eq!(
-            slot.record("pertama".to_string()),
-            Some("pertama".to_string())
-        );
+        assert!(slot.record(RenderError::Target("pertama".into())));
         // Further failing frames of the same streak are ignored.
-        assert_eq!(slot.record("kedua".to_string()), None);
-        assert_eq!(slot.take_new(), Some("pertama".to_string()));
+        assert!(!slot.record(RenderError::Target("kedua".into())));
+        let first = slot.take_new().expect("first error delivered");
+        assert_eq!(
+            first.message(id_strings()),
+            "gagal membuat target render video: pertama"
+        );
         // Delivered once; the streak continuing does not re-deliver it.
-        assert_eq!(slot.take_new(), None);
-        assert_eq!(slot.record("ketiga".to_string()), None);
-        assert_eq!(slot.take_new(), None);
+        assert!(slot.take_new().is_none());
+        assert!(!slot.record(RenderError::Target("ketiga".into())));
+        assert!(slot.take_new().is_none());
     }
 
     #[test]
     fn error_slot_rearms_after_success() {
         let mut slot = ErrorSlot::default();
-        assert!(slot.record("pertama".to_string()).is_some());
-        assert_eq!(slot.take_new(), Some("pertama".to_string()));
+        assert!(slot.record(RenderError::Target("pertama".into())));
+        assert_eq!(
+            slot.take_new().map(|e| e.message(id_strings())),
+            Some("gagal membuat target render video: pertama".into())
+        );
 
         slot.clear();
-        assert_eq!(slot.take_new(), None);
+        assert!(slot.take_new().is_none());
 
-        assert_eq!(slot.record("lagi".to_string()), Some("lagi".to_string()));
-        assert_eq!(slot.take_new(), Some("lagi".to_string()));
+        assert!(slot.record(RenderError::Target("lagi".into())));
+        assert_eq!(
+            slot.take_new().map(|e| e.message(id_strings())),
+            Some("gagal membuat target render video: lagi".into())
+        );
+    }
+
+    #[test]
+    fn render_error_messages_follow_the_ui_language() {
+        let target = RenderError::Target("no GL".into());
+        assert!(
+            target
+                .message(id_strings())
+                .contains("gagal membuat target render")
+        );
+        let en = target.message(en_strings());
+        assert!(
+            en.contains("failed to create the video render target") && en.contains("no GL"),
+            "{en}"
+        );
+        assert!(!en.contains("gagal"), "{en}");
+
+        let frame = RenderError::Frame(MpvError::Mpv {
+            code: -1,
+            msg: "boom".into(),
+        });
+        assert!(frame.message(id_strings()).contains("Kesalahan mpv (-1)"));
+        let en = frame.message(en_strings());
+        assert!(en.contains("mpv error (-1)") && en.contains("boom"), "{en}");
     }
 }

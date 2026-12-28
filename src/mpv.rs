@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use libloading::Library;
 
+use crate::i18n::{Strings, fill1, fill2, fill3};
+
 const DLL_NAME: &str = "libmpv-2.dll";
 
 // enum mpv_format (client.h)
@@ -34,10 +36,6 @@ const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
 const MPV_RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
 const MPV_RENDER_PARAM_OPENGL_FBO: c_int = 3;
 const MPV_RENDER_PARAM_FLIP_Y: c_int = 4;
-
-// enum mpv_error (client.h)
-const MPV_ERROR_INVALID_PARAMETER: c_int = -4;
-const MPV_ERROR_GENERIC: c_int = -20;
 
 /// Options applied by `Mpv::new` before `mpv_initialize`.
 const DEFAULT_OPTIONS: [(&str, &str); 11] = [
@@ -176,15 +174,25 @@ pub struct Lib {
     api: MpvApi,
 }
 
-fn load_symbol<T: Copy>(library: &Library, name: &[u8]) -> Result<T, String> {
-    let symbol_name = String::from_utf8_lossy(&name[..name.len().saturating_sub(1)]).into_owned();
-    let symbol = unsafe { library.get::<T>(name) }
-        .map_err(|err| format!("simbol {symbol_name} tidak dapat dimuat: {err}"))?;
+/// A required function symbol missing from a loaded libmpv library; the UI
+/// formats it in the active UI language via [`MpvError::message`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SymbolLoadError {
+    symbol: String,
+    detail: String,
+}
+
+fn load_symbol<T: Copy>(library: &Library, name: &[u8]) -> Result<T, SymbolLoadError> {
+    let symbol = String::from_utf8_lossy(&name[..name.len().saturating_sub(1)]).into_owned();
+    let symbol = unsafe { library.get::<T>(name) }.map_err(|err| SymbolLoadError {
+        symbol: symbol.clone(),
+        detail: err.to_string(),
+    })?;
     Ok(*symbol)
 }
 
 impl MpvApi {
-    fn load(library: &Library) -> Result<Self, String> {
+    fn load(library: &Library) -> Result<Self, SymbolLoadError> {
         Ok(Self {
             create: load_symbol(library, b"mpv_create\0")?,
             initialize: load_symbol(library, b"mpv_initialize\0")?,
@@ -229,8 +237,11 @@ impl Lib {
 fn load_from_path(path: &Path) -> Result<Lib, MpvError> {
     let library = unsafe { Library::new(path) }
         .map_err(|err| MpvError::LoadFailed(format!("{}: {err}", path.display())))?;
-    let api = MpvApi::load(&library)
-        .map_err(|err| MpvError::LoadFailed(format!("{}: {err}", path.display())))?;
+    let api = MpvApi::load(&library).map_err(|err| MpvError::SymbolLoadFailed {
+        path: path.display().to_string(),
+        symbol: err.symbol,
+        detail: err.detail,
+    })?;
     Ok(Lib {
         _library: library,
         api,
@@ -328,39 +339,56 @@ pub enum MpvEvent {
 pub type GetProcAddress = Arc<dyn Fn(&CStr) -> *const c_void + Send + Sync>;
 
 /// Error returned by the libmpv wrapper.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum MpvError {
-    DllNotFound { searched: Vec<PathBuf> },
+    DllNotFound {
+        searched: Vec<PathBuf>,
+    },
     LoadFailed(String),
-    Mpv { code: i32, msg: String },
+    SymbolLoadFailed {
+        path: String,
+        symbol: String,
+        detail: String,
+    },
+    CreateFailed,
+    EmptyCommand,
+    NulInText(String),
+    Mpv {
+        code: i32,
+        msg: String,
+    },
 }
 
 impl MpvError {
-    /// Human-readable message (Indonesian) suitable for the UI.
-    pub fn message(&self) -> String {
+    /// Human-readable message in `strings`' language, suitable for the UI.
+    pub fn message(&self, strings: &Strings) -> String {
         match self {
             MpvError::DllNotFound { searched } => {
-                let mut message =
-                    String::from("Library libmpv-2.dll tidak ditemukan. Lokasi yang dicari:");
+                let mut message = String::from(strings.mpv_dll_not_found);
                 for path in searched {
                     message.push_str("\n  - ");
                     message.push_str(&path.display().to_string());
                 }
                 message
             }
-            MpvError::LoadFailed(detail) => {
-                format!("Gagal memuat libmpv-2.dll: {detail}")
-            }
-            MpvError::Mpv { code, msg } => {
-                format!("Kesalahan mpv ({code}): {msg}")
-            }
+            MpvError::LoadFailed(detail) => fill1(strings.mpv_load_failed, detail),
+            MpvError::SymbolLoadFailed {
+                path,
+                symbol,
+                detail,
+            } => fill3(strings.mpv_symbol_failed, symbol, path, detail),
+            MpvError::CreateFailed => strings.mpv_create_failed.to_string(),
+            MpvError::EmptyCommand => strings.mpv_empty_command.to_string(),
+            MpvError::NulInText(text) => fill1(strings.mpv_nul_text, text),
+            MpvError::Mpv { code, msg } => fill2(strings.mpv_error, code, msg),
         }
     }
 }
 
 impl fmt::Display for MpvError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message())
+        // Default-language text for `{}`/`anyhow`; the UI uses `message(strings)`.
+        f.write_str(&self.message(crate::i18n::default_language().strings))
     }
 }
 
@@ -368,10 +396,7 @@ impl std::error::Error for MpvError {}
 
 /// Convert `&str` to a NUL-terminated C string.
 fn c_string(text: &str) -> Result<CString, MpvError> {
-    CString::new(text).map_err(|_| MpvError::Mpv {
-        code: MPV_ERROR_INVALID_PARAMETER,
-        msg: format!("teks mengandung karakter NUL: {text:?}"),
-    })
+    CString::new(text).map_err(|_| MpvError::NulInText(text.to_string()))
 }
 
 /// Copy a (possibly null) C string owned by libmpv into a `String`.
@@ -420,10 +445,7 @@ impl Mpv {
     pub fn new_with(lib: Arc<Lib>, overrides: &[(&str, &str)]) -> Result<Mpv, MpvError> {
         let ctx = unsafe { (lib.api.create)() };
         if ctx.is_null() {
-            return Err(MpvError::Mpv {
-                code: MPV_ERROR_GENERIC,
-                msg: "gagal membuat instance mpv".to_string(),
-            });
+            return Err(MpvError::CreateFailed);
         }
 
         let options = DEFAULT_OPTIONS
@@ -543,10 +565,7 @@ impl Mpv {
 
     pub fn command(&self, args: &[&str]) -> Result<(), MpvError> {
         if args.is_empty() {
-            return Err(MpvError::Mpv {
-                code: MPV_ERROR_INVALID_PARAMETER,
-                msg: "perintah mpv kosong".to_string(),
-            });
+            return Err(MpvError::EmptyCommand);
         }
         let c_args: Vec<CString> = args
             .iter()
@@ -819,5 +838,77 @@ impl RenderContext {
 impl Drop for RenderContext {
     fn drop(&mut self) {
         self.release();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id_strings() -> &'static Strings {
+        crate::i18n::default_language().strings
+    }
+
+    fn en_strings() -> &'static Strings {
+        crate::i18n::language("en").unwrap().strings
+    }
+
+    #[test]
+    fn error_messages_follow_the_ui_language() {
+        let dll = MpvError::DllNotFound {
+            searched: vec![PathBuf::from(r"C:\a"), PathBuf::from(r"C:\b")],
+        };
+        for (strings, intro) in [
+            (id_strings(), "tidak ditemukan"),
+            (en_strings(), "not found"),
+        ] {
+            let msg = dll.message(strings);
+            assert!(msg.contains(intro), "{msg}");
+            assert!(msg.contains(r"C:\a") && msg.contains(r"C:\b"), "{msg}");
+            assert!(msg.contains("\n  - "), "{msg}");
+        }
+        assert!(dll.to_string().contains("tidak ditemukan"));
+
+        let failed = MpvError::LoadFailed("boom".into());
+        assert!(failed.message(id_strings()).contains("Gagal memuat"));
+        let en = failed.message(en_strings());
+        assert!(en.contains("Failed to load") && en.contains("boom"), "{en}");
+
+        let symbol = MpvError::SymbolLoadFailed {
+            path: "x.dll".into(),
+            symbol: "mpv_create".into(),
+            detail: "missing".into(),
+        };
+        let id = symbol.message(id_strings());
+        assert!(
+            id.contains("Simbol mpv_create") && id.contains("x.dll") && id.contains("missing"),
+            "{id}"
+        );
+        let en = symbol.message(en_strings());
+        assert!(
+            en.contains("symbol mpv_create") && en.contains("x.dll") && en.contains("missing"),
+            "{en}"
+        );
+        assert!(!en.contains("Simbol"), "{en}");
+
+        let create = MpvError::CreateFailed;
+        assert_ne!(create.message(id_strings()), create.message(en_strings()));
+        let empty = MpvError::EmptyCommand;
+        assert_ne!(empty.message(id_strings()), empty.message(en_strings()));
+        let nul = MpvError::NulInText("a\0b".into());
+        assert!(nul.message(id_strings()).contains("NUL"));
+        assert!(nul.message(en_strings()).contains("NUL"));
+        let mpv = MpvError::Mpv {
+            code: -4,
+            msg: "invalid parameter".into(),
+        };
+        let id = mpv.message(id_strings());
+        assert!(id.contains("-4") && id.contains("Kesalahan mpv"), "{id}");
+        let en = mpv.message(en_strings());
+        assert!(
+            en.contains("-4") && en.contains("mpv error") && en.contains("invalid parameter"),
+            "{en}"
+        );
+        assert!(!en.contains("Kesalahan"), "{en}");
     }
 }

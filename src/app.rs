@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use eframe::egui_glow;
 
+use crate::i18n::{self, Strings, fill1, fill2, fill3, fill4};
 use crate::looping::{
-    LoopDecision, LoopInterval, LoopMode, Repeat, RepeatTracker, ToPoint, VIDEO_END_MARGIN,
-    decide_after_seek, loop_interval,
+    LoopDecision, LoopError, LoopInterval, LoopMode, Repeat, RepeatTracker, ToPoint,
+    VIDEO_END_MARGIN, decide_after_seek, loop_interval,
 };
 use crate::mpv::{Mpv, load_lib};
 use crate::paths;
@@ -17,37 +18,21 @@ use crate::player::{self, SharedState, spawn_event_thread};
 use crate::render::VideoRender;
 use crate::settings::{self, Settings};
 use crate::surahs::{self, SurahInfo, VideoLibrary};
-use crate::tags::{MAX_NOTE_LEN, Tag, TagBook, round_ms, scan_tag_counts, validate_tag_fields};
+use crate::tags::{
+    MAX_NOTE_LEN, Tag, TagBook, TagLoadWarning, round_ms, scan_tag_counts, validate_tag_fields,
+};
 use crate::theme::ThemeChoice;
 use crate::timefmt::{format_tag_time, format_time};
 use crate::translation::{self, Language, Translation};
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
 
+/// Product name shown on the placeholder and error screens; kept in the
+/// original language in every UI language (same as the window title).
+const BRAND: &str = "Pemutar Al-Quran";
+
 /// Playback speeds offered by the speed ComboBox and the `[` / `]` hotkeys.
 const SPEED_OPTIONS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
-
-/// `(keys, action)` rows of the Hotkey help window. The key column is drawn
-/// in monospace: Hack has the arrow glyphs that the proportional font lacks.
-const HOTKEYS: [(&str, &str); 16] = [
-    ("Space", "Putar / jeda"),
-    ("← / →", "±5 detik"),
-    ("Shift+← / Shift+→", "±1 detik"),
-    // "±" (not "∓"): the proportional font has no U+2213 glyph.
-    ("Alt+← / Alt+→", "geser waktu tag terpilih ±50 ms"),
-    ("Alt+Shift+← / Alt+Shift+→", "geser halus ±10 ms"),
-    (", / .", "Frame mundur / maju"),
-    ("↑ / ↓", "Tag sebelumnya / berikutnya"),
-    ("T", "Tandai ayat berikutnya"),
-    ("Shift+T", "Tandai bagian lain ayat ini"),
-    ("L", "Loop segmen tag aktif"),
-    ("Delete / Backspace", "Hapus tag terpilih"),
-    ("F / F11", "Layar penuh"),
-    ("Esc", "Keluar layar penuh / tutup dialog"),
-    ("M", "Bisu / suara"),
-    ("[ / ]", "Kecepatan turun / naik"),
-    ("?", "Bantuan ini"),
-];
 
 fn speed_label(speed: f64) -> String {
     format!("{speed}x")
@@ -130,13 +115,17 @@ pub struct App {
     /// language in `translation` (resolved at startup against the embedded
     /// list) and persisted as `settings.translation_lang`.
     translation_lang: String,
+    /// Code of the UI language (`i18n::LANGUAGES`); always names a registered
+    /// language (resolved at startup) and persisted as `settings.ui_lang`.
+    ui_lang: String,
     /// `(surah, ayah)` whose footnote is currently shown under the active
     /// verse's translation; `None` when collapsed.
     footnote_open: Option<(u16, u16)>,
     /// Persistent warning shown in the tag panel when the open surah's tag
-    /// file was corrupt or unreadable; cleared by the first successful save
-    /// (which moves a corrupt file to `.bak`).
-    tag_warning: Option<String>,
+    /// file was corrupt or unreadable (localized when drawn, so it follows UI
+    /// language switches); cleared by the first successful save (which moves
+    /// a corrupt file to `.bak`).
+    tag_warning: Option<TagLoadWarning>,
     /// Tag count per surah for the surah-list indicator; scanned from disk at
     /// startup and refreshed after every successful book save.
     tag_counts: HashMap<u16, usize>,
@@ -174,6 +163,8 @@ pub struct App {
     /// Window geometry saved while emulated (borderless) fullscreen is active.
     fullscreen_restore: Option<FullscreenRestore>,
     show_help: bool,
+    /// Whether the global settings dialog (UI language, theme) is open.
+    show_settings: bool,
     /// Whether a widget (a TextEdit or a DragValue in edit mode) had keyboard
     /// focus on the previous frame. egui drops that focus on the Escape frame
     /// itself, before `App::ui` runs, so the hotkey handler needs the previous
@@ -222,8 +213,9 @@ enum FormAction {
 }
 
 /// Resolve the data root. On failure the error lists every `Al-Quran`
-/// candidate folder that was checked, in the order `paths::resolve` tries them.
-fn resolve_paths() -> Result<paths::DataPaths, String> {
+/// candidate folder that was checked, in the order `paths::resolve` tries them
+/// (in `strings`' language).
+fn resolve_paths(strings: &Strings) -> Result<paths::DataPaths, String> {
     let args: Vec<String> = std::env::args().collect();
     let cli = paths::parse_data_arg(&args);
     let env = std::env::var("QURAN_DATA_DIR")
@@ -270,10 +262,7 @@ fn resolve_paths() -> Result<paths::DataPaths, String> {
     }
     push(manifest_dir);
 
-    let mut message = String::from(
-        "Folder data tidak ditemukan. Pastikan folder Al-Quran ada di dekat aplikasi, \
-         atau jalankan dengan --data <folder> / atur QURAN_DATA_DIR. Lokasi yang dicoba:",
-    );
+    let mut message = String::from(strings.startup_no_data_root);
     for dir in candidates {
         message.push_str("\n  - ");
         message.push_str(&dir.join("Al-Quran").display().to_string());
@@ -302,6 +291,7 @@ impl App {
             book: None,
             translation,
             translation_lang,
+            ui_lang: i18n::default_language().code.to_string(),
             footnote_open: None,
             tag_warning: None,
             tag_counts: HashMap::new(),
@@ -327,6 +317,7 @@ impl App {
             fullscreen: false,
             fullscreen_restore: None,
             show_help: false,
+            show_settings: false,
             text_focused_last_frame: false,
             paused_last_frame: false,
             last_failed_shown: None,
@@ -343,24 +334,28 @@ impl App {
     }
 
     fn start(&mut self, cc: &eframe::CreationContext<'_>) -> Result<(), String> {
-        let paths = resolve_paths()?;
+        // Before settings are read the default UI language applies.
+        let paths = resolve_paths(i18n::default_language().strings)?;
+        self.settings = settings::load(&paths.settings_file);
+        // Theme and UI language before any mpv work, so a video-scan,
+        // libmpv or OpenGL startup error screen still uses the saved ones.
+        crate::theme::apply(&cc.egui_ctx, self.settings.theme);
+        self.paths = Some(paths.clone());
+        self.resolve_ui_lang();
+        self.resolve_translation_lang();
+        let strings = self.strings();
         let library = VideoLibrary::scan(&paths.video_dir).map_err(|err| {
-            format!(
-                "Gagal membaca folder video {}: {err}",
-                paths.video_dir.display()
+            fill2(
+                strings.startup_scan_video_dir,
+                paths.video_dir.display(),
+                err,
             )
         })?;
-        self.settings = settings::load(&paths.settings_file);
-        // Theme before any mpv work, so a libmpv/OpenGL startup error screen
-        // still uses the saved theme.
-        crate::theme::apply(&cc.egui_ctx, self.settings.theme);
         self.tag_counts = scan_tag_counts(&paths.tags_dir);
-        self.paths = Some(paths);
         self.library = library;
-        self.resolve_translation_lang();
 
-        let lib = load_lib().map_err(|err| err.message())?;
-        let mpv = Arc::new(Mpv::new(lib).map_err(|err| err.message())?);
+        let lib = load_lib().map_err(|err| err.message(strings))?;
+        let mpv = Arc::new(Mpv::new(lib).map_err(|err| err.message(strings))?);
         // Apply the saved playback settings before any file is loaded, so the
         // volume slider, mute toggle and speed selector show what mpv uses.
         let _ = mpv.set_property_f64("volume", self.settings.volume);
@@ -371,8 +366,9 @@ impl App {
         let get_proc = cc
             .get_proc_address
             .clone()
-            .ok_or_else(|| "Fungsi OpenGL get_proc_address tidak tersedia.".to_string())?;
-        let render = VideoRender::new(Arc::clone(&mpv), get_proc).map_err(|err| err.message())?;
+            .ok_or_else(|| strings.startup_no_gl_proc.to_string())?;
+        let render =
+            VideoRender::new(Arc::clone(&mpv), get_proc).map_err(|err| err.message(strings))?;
         let render = Arc::new(Mutex::new(render));
         render
             .lock()
@@ -395,6 +391,17 @@ impl App {
 
     fn show_toast(&mut self, message: impl Into<String>) {
         self.toast = Some((message.into(), Instant::now()));
+    }
+
+    /// Active UI language entry (unknown codes fall back to the default).
+    fn current_ui_language(&self) -> &'static i18n::UiLanguage {
+        i18n::language(&self.ui_lang).unwrap_or_else(i18n::default_language)
+    }
+
+    /// Strings of the active UI language; every user-visible text is looked
+    /// up here so switching the language redraws the whole UI immediately.
+    fn strings(&self) -> &'static Strings {
+        self.current_ui_language().strings
     }
 
     /// `(time_pos, duration)` from the shared mpv state.
@@ -524,14 +531,38 @@ impl App {
         }
     }
 
-    /// Persist settings; on failure show an error toast.
+    /// Persist settings; on failure show an error toast (in the active UI
+    /// language).
     fn save_settings(&mut self) {
         let Some(paths) = self.paths.as_ref() else {
             return;
         };
-        if let Err(err) = settings::save(&paths.settings_file, &self.settings) {
-            self.show_toast(format!("Gagal menyimpan pengaturan: {err}"));
+        if let Err(err) = settings::save(&paths.settings_file, &self.settings, self.strings()) {
+            let message = fill1(self.strings().toast_settings_save_failed, err);
+            self.show_toast(message);
         }
+    }
+
+    /// Pick the UI language from `settings.ui_lang`, falling back to the
+    /// default language when the saved code names no registered language. The
+    /// corrected code is stored back in the settings so the fallback persists.
+    fn resolve_ui_lang(&mut self) {
+        if i18n::language(&self.settings.ui_lang).is_none() {
+            self.settings.ui_lang = i18n::default_language().code.to_string();
+            self.save_settings();
+        }
+        self.ui_lang = self.settings.ui_lang.clone();
+    }
+
+    /// Switch the UI language (settings dialog): update the active strings,
+    /// store the choice and persist it; a failed save shows its toast.
+    fn set_ui_lang(&mut self, code: &str) {
+        let Some(language) = i18n::language(code) else {
+            return;
+        };
+        self.ui_lang = language.code.to_string();
+        self.settings.ui_lang = language.code.to_string();
+        self.save_settings();
     }
 
     /// Pick the translation panel's language from `settings.translation_lang`,
@@ -706,9 +737,10 @@ impl App {
     /// saving then would overwrite the intermediate surah's position with
     /// another video's timestamp (or zero the startup-restore position).
     /// At EOF the position is stored as 0 so the next open starts over
-    /// instead of resuming at the very end. Returns an Indonesian error
-    /// message when writing fails.
+    /// instead of resuming at the very end. Returns a localized error message
+    /// when writing fails.
     fn save_last_position(&mut self) -> Result<(), String> {
+        let strings = self.strings();
         let Some(paths) = self.paths.as_ref() else {
             return Ok(());
         };
@@ -739,8 +771,14 @@ impl App {
             .library
             .get(number)
             .map(|video| video.file_name.clone());
-        book.save(&paths.tags_dir, video_file.as_deref())
-            .map_err(|err| format!("Gagal menyimpan tag surah {number:03}: {err:#}"))?;
+        book.save(&paths.tags_dir, video_file.as_deref(), strings)
+            .map_err(|err| {
+                fill2(
+                    strings.toast_tag_save_last_position_failed,
+                    format!("{number:03}"),
+                    format!("{err:#}"),
+                )
+            })?;
         self.tag_counts.insert(number, count);
         self.tag_warning = None;
         Ok(())
@@ -768,7 +806,8 @@ impl App {
         // same error text occurring again later.
         if failed != self.last_failed_shown {
             if let Some(err) = &failed {
-                self.show_toast(format!("Gagal memutar: {err}"));
+                let message = fill1(self.strings().toast_play_failed, err);
+                self.show_toast(message);
             }
             self.last_failed_shown = failed;
         }
@@ -786,7 +825,8 @@ impl App {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take_new_error();
         if let Some(detail) = error {
-            self.show_toast(format!("Gagal merender video: {detail}"));
+            let strings = self.strings();
+            self.show_toast(fill1(strings.toast_render_failed, detail.message(strings)));
         }
     }
 
@@ -795,6 +835,7 @@ impl App {
     /// Returns `true` only when the book was written to disk, so callers can
     /// gate their success toast on it (and not overwrite the error toast).
     fn save_book(&mut self) -> bool {
+        let strings = self.strings();
         let Some(paths) = self.paths.clone() else {
             return false;
         };
@@ -812,7 +853,7 @@ impl App {
             return false;
         };
         let count = book.tags().len();
-        let result = book.save(&paths.tags_dir, Some(&video_file));
+        let result = book.save(&paths.tags_dir, Some(&video_file), strings);
         match result {
             Ok(()) => {
                 self.tag_counts.insert(number, count);
@@ -820,7 +861,7 @@ impl App {
                 true
             }
             Err(err) => {
-                self.show_toast(format!("Gagal menyimpan tag: {err:#}"));
+                self.show_toast(fill1(strings.toast_tag_save_failed, format!("{err:#}")));
                 false
             }
         }
@@ -832,10 +873,11 @@ impl App {
         if self.book.is_none() {
             return;
         }
+        let strings = self.strings();
         // Stamping needs the current surah's own playback position; using the
         // previous surah's stale `time_pos` would corrupt the new tag book.
         let Some((t, duration)) = self.current_time_state() else {
-            self.show_toast("Posisi video belum tersedia");
+            self.show_toast(strings.toast_position_unavailable);
             return;
         };
         let duration = (duration > 0.0).then_some(duration);
@@ -848,7 +890,7 @@ impl App {
             book.next_ayah_for_stamp(t)
         };
         if !same_ayah && ayah > book.ayah_count() {
-            self.show_toast("Sudah ayat terakhir. Pakai Shift+T untuk menandai bagian lain.");
+            self.show_toast(strings.toast_last_ayah);
             return;
         }
         let result = book.add_tag(ayah, t, None, duration);
@@ -856,11 +898,11 @@ impl App {
             Ok(id) => {
                 self.selected_tag = Some(id);
                 if self.save_book() {
-                    self.show_toast(format!("Tag ayat {ayah} ditambahkan"));
+                    self.show_toast(fill1(strings.toast_tag_added, ayah));
                     self.refresh_loop_after_tag_change();
                 }
             }
-            Err(err) => self.show_toast(err.message()),
+            Err(err) => self.show_toast(err.message(strings)),
         }
     }
 
@@ -882,9 +924,10 @@ impl App {
     }
 
     fn jump_relative(&mut self, next: bool) {
+        let strings = self.strings();
         let Some((t, _)) = self.current_time_state() else {
             if self.current.is_some() {
-                self.show_toast("Posisi video belum tersedia");
+                self.show_toast(strings.toast_position_unavailable);
             }
             return;
         };
@@ -899,9 +942,9 @@ impl App {
         match target {
             Some(id) => self.jump_to_tag(id),
             None => self.show_toast(if next {
-                "Tidak ada tag setelah ini"
+                strings.toast_no_next_tag
             } else {
-                "Tidak ada tag sebelum ini"
+                strings.toast_no_prev_tag
             }),
         }
     }
@@ -916,13 +959,14 @@ impl App {
             let _ = player::clear_ab_loop(mpv);
         }
         if !silent {
-            self.show_toast("Loop dimatikan");
+            self.show_toast(self.strings().toast_loop_off);
         }
     }
 
     /// Activate `mode`: resolve its interval, arm mpv's A-B loop, seek to the
     /// loop start and (when `play`) start playback.
     fn activate_loop(&mut self, mode: LoopMode, play: bool) {
+        let strings = self.strings();
         let Some(mpv) = self.mpv.clone() else {
             return;
         };
@@ -930,7 +974,7 @@ impl App {
         // from the previous surah would arm wrong bounds.
         let Some((t, duration)) = self.current_time_state().filter(|(_, d)| *d > 0.0) else {
             self.stop_loop(true);
-            self.show_toast("Durasi video belum diketahui");
+            self.show_toast(strings.toast_duration_unknown);
             return;
         };
         let (computed, active_id) = {
@@ -956,15 +1000,15 @@ impl App {
                     let _ = mpv.set_property_flag("pause", false);
                 }
                 // ASCII arrow: the bundled fonts have no "→" glyph (renders as tofu).
-                self.show_toast(format!(
-                    "Loop aktif: {} -> {} {}",
+                self.show_toast(fill3(
+                    strings.toast_loop_active,
                     format_time(iv.start),
                     format_time(iv.end),
-                    self.repeat.label()
+                    self.repeat.label(),
                 ));
             }
             Err(err) => {
-                self.show_toast(err);
+                self.show_toast(err.message(strings));
                 self.loop_mode = LoopMode::Off;
                 self.applied_interval = None;
                 self.loop_anchor = None;
@@ -1014,7 +1058,7 @@ impl App {
             }
             LoopDecision::Off => {
                 self.stop_loop(true);
-                self.show_toast("Loop dimatikan (di luar rentang)");
+                self.show_toast(self.strings().toast_loop_off_outside_range);
                 let _ = player::seek_exact(&mpv, target_t);
             }
         }
@@ -1026,11 +1070,12 @@ impl App {
             self.stop_loop(false);
             return;
         }
+        let strings = self.strings();
         let t = match self.current_time_state() {
             Some((t, _)) => t,
             None if self.current.is_none() => 0.0,
             None => {
-                self.show_toast("Durasi video belum diketahui");
+                self.show_toast(strings.toast_duration_unknown);
                 return;
             }
         };
@@ -1041,7 +1086,7 @@ impl App {
         if has_active {
             self.activate_loop(LoopMode::Segment, true);
         } else {
-            self.show_toast("Belum ada tag di posisi ini");
+            self.show_toast(strings.no_tag_at_position);
         }
     }
 
@@ -1059,7 +1104,7 @@ impl App {
         };
         let computed = match self.book.as_ref() {
             Some(book) => loop_interval(self.loop_mode, book, anchor, duration),
-            None => Err("Loop tidak aktif".to_string()),
+            None => Err(LoopError::Inactive),
         };
         match computed {
             Ok(iv) => {
@@ -1069,9 +1114,10 @@ impl App {
                     let _ = player::set_ab_loop(mpv, &iv, self.repeat);
                 }
             }
-            Err(message) => {
+            Err(err) => {
                 self.stop_loop(true);
-                self.show_toast(format!("Loop dimatikan: {message}"));
+                let strings = self.strings();
+                self.show_toast(fill1(strings.toast_loop_off_reason, err.message(strings)));
             }
         }
     }
@@ -1109,7 +1155,8 @@ impl App {
             if let Some(mpv) = self.mpv.as_ref() {
                 let _ = player::clear_ab_loop(mpv);
             }
-            self.show_toast(format!("Loop selesai ({})", self.repeat.label()));
+            let strings = self.strings();
+            self.show_toast(fill1(strings.toast_loop_finished, self.repeat.label()));
         }
     }
 
@@ -1164,7 +1211,7 @@ impl App {
                 },
                 true,
             ),
-            None => self.show_toast("Belum ada tag di posisi ini"),
+            None => self.show_toast(self.strings().no_tag_at_position),
         }
     }
 
@@ -1182,6 +1229,7 @@ impl App {
 
     /// Summary shown while a loop is active, e.g. `Loop: #2 -> #3 ×3`.
     fn loop_indicator_text(&self) -> Option<String> {
+        let strings = self.strings();
         let book = self.book.as_ref()?;
         let (from, to) = match self.loop_mode {
             LoopMode::Off => return None,
@@ -1201,11 +1249,13 @@ impl App {
         let from_label = row(from)?;
         let to_label = match to {
             ToPoint::Tag(id) => row(id)?,
-            ToPoint::VideoEnd => "Akhir".to_string(),
+            ToPoint::VideoEnd => strings.loop_indicator_end.to_string(),
         };
-        Some(format!(
-            "Loop: {from_label} -> {to_label} {}",
-            self.repeat.label()
+        Some(fill3(
+            strings.loop_indicator,
+            from_label,
+            to_label,
+            self.repeat.label(),
         ))
     }
 
@@ -1251,9 +1301,12 @@ impl App {
             return;
         }
         if self.save_book() {
-            self.show_toast(format!(
-                "Tag ayat {ayah} digeser ke {} ({delta:+.3} dtk)",
-                format_tag_time(final_start)
+            let strings = self.strings();
+            self.show_toast(fill3(
+                strings.tag_drag_toast,
+                ayah,
+                format_tag_time(final_start),
+                format!("{delta:+.3}"),
             ));
         }
         // After the success toast: when the new bounds invalidate the loop,
@@ -1293,10 +1346,12 @@ impl App {
         self.selected_tag = Some(id);
         if self.save_book() {
             // ASCII arrow: the proportional font has no "→" glyph.
-            self.show_toast(format!(
-                "Tag ayat {ayah} -> {} ({:+.3} dtk)",
+            let strings = self.strings();
+            self.show_toast(fill3(
+                strings.tag_nudge_toast,
+                ayah,
                 format_tag_time(final_start),
-                final_start - old_start
+                format!("{:+.3}", final_start - old_start),
             ));
         }
         // After the success toast: when the new bounds invalidate the loop,
@@ -1312,6 +1367,7 @@ impl App {
     /// instead (with Shift held: 0.1× fine motion) and never seeks; clicking
     /// a marker jumps to and selects its tag.
     fn seek_bar(&mut self, ui: &mut egui::Ui, time_pos: f64, duration: f64) {
+        let strings = self.strings();
         let interactive = duration > 0.0;
         let sense = if interactive {
             egui::Sense::click_and_drag()
@@ -1497,11 +1553,11 @@ impl App {
                 }
             }
             if let Some((_, index, tag)) = nearest {
-                hovered_marker = Some(format!(
-                    "#{} · Ayat {} · {}",
+                hovered_marker = Some(fill3(
+                    strings.seek_marker_tooltip,
                     index + 1,
                     tag.ayah,
-                    format_tag_time(tag.start)
+                    format_tag_time(tag.start),
                 ));
             }
         }
@@ -1515,11 +1571,7 @@ impl App {
         if let Some(text) = hovered_marker {
             bar_resp.on_hover_ui_at_pointer(|ui| {
                 ui.label(text);
-                ui.label(
-                    egui::RichText::new("Klik: lompat · Geser: atur waktu (Shift = halus)")
-                        .weak()
-                        .small(),
-                );
+                ui.label(egui::RichText::new(strings.seek_marker_hint).weak().small());
             });
         }
 
@@ -1529,15 +1581,15 @@ impl App {
             && let Some(index) = book.tags().iter().position(|tag| tag.id == drag.id)
         {
             let tag = &book.tags()[index];
-            let mut text = format!(
-                "#{} Ayat {} · {} (Δ {:+.3} dtk)",
+            let mut text = fill4(
+                strings.drag_readout,
                 index + 1,
                 tag.ayah,
                 format_tag_time(tag.start),
-                tag.start - drag.orig_start
+                format!("{:+.3}", tag.start - drag.orig_start),
             );
             if ui.input(|i| i.modifiers.shift) {
-                text.push_str(" · halus");
+                text.push_str(strings.drag_fine_suffix);
             }
             let _ = egui::Tooltip::always_open(
                 ui.ctx().clone(),
@@ -1553,7 +1605,7 @@ impl App {
     }
 
     /// Controls under the video area: seek bar, play/pause, tag jumps, speed,
-    /// volume, mute, fullscreen and the time label.
+    /// volume, mute, fullscreen, settings, help and the time label.
     #[allow(clippy::too_many_arguments)]
     fn controls_bar(
         &mut self,
@@ -1565,6 +1617,7 @@ impl App {
         volume: f64,
         mute: bool,
     ) {
+        let strings = self.strings();
         let can_play = self.current.is_some();
         let display_t = self.dragging_seek.unwrap_or(time_pos);
 
@@ -1589,7 +1642,7 @@ impl App {
                     ui.add_sized(egui::Vec2::new(NAV_W, NAV_H), egui::Button::new("Tag <"))
                 })
                 .inner
-                .on_hover_text("Tag sebelumnya");
+                .on_hover_text(strings.nav_prev_tooltip);
             if prev.clicked() {
                 self.jump_relative(false);
             }
@@ -1601,7 +1654,7 @@ impl App {
                     ui.add_sized(egui::Vec2::new(NAV_W, NAV_H), egui::Button::new("Tag >"))
                 })
                 .inner
-                .on_hover_text("Tag berikutnya");
+                .on_hover_text(strings.nav_next_tooltip);
             if next.clicked() {
                 self.jump_relative(true);
             }
@@ -1610,7 +1663,7 @@ impl App {
         self.seek_bar(ui, time_pos, duration);
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label("Kecepatan");
+            ui.label(strings.controls_speed);
             let mut speed = self.settings.speed;
             egui::ComboBox::from_id_salt("speed_combo")
                 .selected_text(speed_label(speed))
@@ -1624,41 +1677,40 @@ impl App {
             }
             ui.separator();
 
-            ui.label("Volume");
+            ui.label(strings.controls_volume);
             let mut vol = volume;
             if ui.add(egui::Slider::new(&mut vol, 0.0..=150.0)).changed() {
                 self.set_volume(vol);
             }
-            let mute_label = if mute { "Bisu" } else { "Suara" };
+            let mute_label = if mute {
+                strings.controls_muted
+            } else {
+                strings.controls_sound
+            };
             if ui.selectable_label(mute, mute_label).clicked() {
                 self.toggle_mute();
             }
             ui.separator();
-            if ui.button("Layar penuh").clicked() {
+            if ui.button(strings.controls_fullscreen).clicked() {
                 self.toggle_fullscreen(ui.ctx());
             }
-            if ui.button("?").on_hover_text("Bantuan hotkey (?)").clicked() {
+            if ui.button(strings.settings_button).clicked() {
+                self.show_settings = !self.show_settings;
+                self.show_help = false;
+            }
+            if ui
+                .button("?")
+                .on_hover_text(strings.controls_help_tooltip)
+                .clicked()
+            {
                 self.show_help = !self.show_help;
+                self.show_settings = false;
             }
             ui.separator();
-            ui.label("Tema");
-            let mut theme = self.settings.theme;
-            egui::ComboBox::from_id_salt("theme_combo")
-                .selected_text(theme.label())
-                .show_ui(ui, |ui| {
-                    for option in ThemeChoice::ALL {
-                        ui.selectable_value(&mut theme, option, option.label());
-                    }
-                });
-            if theme != self.settings.theme {
-                self.settings.theme = theme;
-                crate::theme::apply(ui.ctx(), theme);
-                self.save_settings();
-            }
             // Time label, right-aligned on the row when the remaining space
             // fits it, otherwise wrapped onto its own line first: a plain
             // right-to-left layout would let a too-wide label spill left over
-            // the theme combo instead of wrapping.
+            // the buttons instead of wrapping.
             let time_text = format!("{} / {}", format_time(display_t), format_time(duration));
             let time_width = ui
                 .painter()
@@ -1688,6 +1740,7 @@ impl App {
         paused: bool,
         eof: bool,
     ) {
+        let strings = self.strings();
         let can_play = self.current.is_some();
         let display_t = self.dragging_seek.unwrap_or(time_pos);
         let row_size = egui::Vec2::new(ui.available_width(), 30.0);
@@ -1730,8 +1783,13 @@ impl App {
                 .max_rect(right_rect)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
             |ui| {
-                if ui.button("?").on_hover_text("Bantuan hotkey (?)").clicked() {
+                if ui
+                    .button("?")
+                    .on_hover_text(strings.controls_help_tooltip)
+                    .clicked()
+                {
                     self.show_help = !self.show_help;
+                    self.show_settings = false;
                 }
                 if let Some(text) = self.loop_indicator_text() {
                     ui.label(egui::RichText::new(text).strong());
@@ -1744,6 +1802,7 @@ impl App {
     /// Loop controls under the video area: mode buttons, repeat count, range
     /// pickers (in `Rentang` mode) and the active-loop summary.
     fn loop_bar(&mut self, ui: &mut egui::Ui) {
+        let strings = self.strings();
         // Loops need the current surah's duration (segment end / video end) and
         // its book; while a new file loads, mpv's state is the old surah's.
         let can_loop = self.current_duration().is_some() && self.book.is_some();
@@ -1757,11 +1816,11 @@ impl App {
                     .map(|(index, tag)| {
                         (
                             tag.id,
-                            format!(
-                                "#{} Ayat {} · {}",
+                            fill3(
+                                strings.loop_choice,
                                 index + 1,
                                 tag.ayah,
-                                format_tag_time(tag.start)
+                                format_tag_time(tag.start),
                             ),
                         )
                     })
@@ -1770,22 +1829,28 @@ impl App {
             .unwrap_or_default();
 
         ui.horizontal_wrapped(|ui| {
-            ui.label("Loop:");
+            ui.label(strings.loop_label);
             ui.add_enabled_ui(can_loop, |ui| {
                 if ui
-                    .selectable_label(self.loop_mode == LoopMode::Off, "Mati")
+                    .selectable_label(self.loop_mode == LoopMode::Off, strings.loop_off)
                     .clicked()
                 {
                     self.stop_loop(false);
                 }
                 if ui
-                    .selectable_label(matches!(self.loop_mode, LoopMode::Segment), "Segmen ini")
+                    .selectable_label(
+                        matches!(self.loop_mode, LoopMode::Segment),
+                        strings.loop_segment,
+                    )
                     .clicked()
                 {
                     self.activate_loop(LoopMode::Segment, true);
                 }
                 if ui
-                    .selectable_label(matches!(self.loop_mode, LoopMode::Range { .. }), "Rentang")
+                    .selectable_label(
+                        matches!(self.loop_mode, LoopMode::Range { .. }),
+                        strings.loop_range,
+                    )
                     .clicked()
                 {
                     self.start_range_loop();
@@ -1817,12 +1882,12 @@ impl App {
                     .find(|(tag_id, _)| *tag_id == id)
                     .map(|(_, label)| label.clone())
                     .unwrap_or_else(|| "–".to_string()),
-                ToPoint::VideoEnd => "Akhir video".to_string(),
+                ToPoint::VideoEnd => strings.loop_video_end.to_string(),
             };
             let mut from = self.range_from;
             let mut to = self.range_to;
             ui.horizontal_wrapped(|ui| {
-                ui.label("dari");
+                ui.label(strings.loop_from);
                 egui::ComboBox::from_id_salt("range_from")
                     .selected_text(selected_from)
                     .show_ui(ui, |ui| {
@@ -1830,14 +1895,14 @@ impl App {
                             ui.selectable_value(&mut from, Some(*id), label.as_str());
                         }
                     });
-                ui.label("sampai");
+                ui.label(strings.loop_to);
                 egui::ComboBox::from_id_salt("range_to")
                     .selected_text(selected_to)
                     .show_ui(ui, |ui| {
                         for (id, label) in &tag_choices {
                             ui.selectable_value(&mut to, ToPoint::Tag(*id), label.as_str());
                         }
-                        ui.selectable_value(&mut to, ToPoint::VideoEnd, "Akhir video");
+                        ui.selectable_value(&mut to, ToPoint::VideoEnd, strings.loop_video_end);
                     });
             });
             if from != self.range_from || to != self.range_to {
@@ -1869,6 +1934,7 @@ impl App {
     /// toggles it underneath. Colors come from `ui.visuals()` only, so the
     /// panel follows all four themes.
     fn translation_panel(&mut self, ui: &mut egui::Ui) {
+        let strings = self.strings();
         // The active ayah needs the current surah's own playback position and
         // tag book; `current_time_state` is `None` while a file loads (or no
         // surah is open).
@@ -1886,8 +1952,8 @@ impl App {
         let mut chosen_lang: Option<String> = None;
         ui.horizontal_wrapped(|ui| {
             let heading = match active_ayah {
-                Some((_, ayah)) => format!("Terjemahan · Ayat {ayah}"),
-                None => "Terjemahan".to_string(),
+                Some((_, ayah)) => fill1(strings.translation_title_with_ayah, ayah),
+                None => strings.translation_title.to_string(),
             };
             ui.label(egui::RichText::new(heading).small().strong());
             let language = self.active_language();
@@ -1969,11 +2035,9 @@ impl App {
         }) else {
             ui.add(
                 egui::Label::new(
-                    egui::RichText::new(
-                        "Terjemahan ayat yang sedang diputar akan tampil di sini setelah ayat ditandai.",
-                    )
-                    .weak()
-                    .italics(),
+                    egui::RichText::new(strings.translation_hint)
+                        .weak()
+                        .italics(),
                 )
                 .wrap(),
             );
@@ -1991,9 +2055,9 @@ impl App {
                     .color(ui.visuals().text_color());
                 if verse.footnote.is_some() {
                     let hover = if footnote_open {
-                        "Klik untuk menyembunyikan catatan kaki"
+                        strings.footnote_hide_tooltip
                     } else {
-                        "Klik untuk melihat catatan kaki"
+                        strings.footnote_show_tooltip
                     };
                     let response = ui
                         .add(egui::Label::new(text).sense(egui::Sense::click()).wrap())
@@ -2010,7 +2074,7 @@ impl App {
                     ui.add_space(4.0);
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(format!("Catatan kaki: {footnote}"))
+                            egui::RichText::new(fill1(strings.footnote_prefix, footnote))
                                 .weak()
                                 .italics()
                                 .size(12.5),
@@ -2058,6 +2122,7 @@ impl App {
     }
 
     fn tag_form_ui(&mut self, ui: &mut egui::Ui) {
+        let strings = self.strings();
         let Some(mut form) = self.form.take() else {
             return;
         };
@@ -2080,7 +2145,8 @@ impl App {
                         error,
                     } => tag_form_fields(
                         ui,
-                        "Tambah tag",
+                        strings,
+                        strings.form_title_add,
                         ayah,
                         note,
                         start,
@@ -2096,7 +2162,16 @@ impl App {
                         error,
                         ..
                     } => tag_form_fields(
-                        ui, "Edit tag", ayah, note, start, error, ayah_count, time_pos, duration,
+                        ui,
+                        strings,
+                        strings.form_title_edit,
+                        ayah,
+                        note,
+                        start,
+                        error,
+                        ayah_count,
+                        time_pos,
+                        duration,
                     ),
                 }
             })
@@ -2110,6 +2185,7 @@ impl App {
     }
 
     fn save_form(&mut self, form: TagForm, duration: Option<f64>) {
+        let strings = self.strings();
         let (id, ayah, note, start) = match &form {
             TagForm::Add {
                 ayah, note, start, ..
@@ -2128,10 +2204,10 @@ impl App {
         let result = match id {
             None => book
                 .add_tag(ayah, start, Some(note), duration)
-                .map(|new_id| (new_id, format!("Tag ayat {ayah} disimpan"))),
+                .map(|new_id| (new_id, fill1(strings.toast_tag_saved, ayah))),
             Some(id) => book
                 .update_tag(id, ayah, start, Some(note), duration)
-                .map(|()| (id, "Tag diperbarui".to_string())),
+                .map(|()| (id, strings.toast_tag_updated.to_string())),
         };
         match result {
             Ok((saved_id, message)) => {
@@ -2145,7 +2221,7 @@ impl App {
                 let mut form = form;
                 match &mut form {
                     TagForm::Add { error, .. } | TagForm::Edit { error, .. } => {
-                        *error = Some(err.message());
+                        *error = Some(err.message(strings));
                     }
                 }
                 self.form = Some(form);
@@ -2157,6 +2233,7 @@ impl App {
     /// book, and start the video (or load it paused at the resume position for
     /// the startup restore).
     fn open_surah(&mut self, number: u16, autoplay: bool) {
+        let strings = self.strings();
         let Some(paths) = self.paths.clone() else {
             return;
         };
@@ -2190,9 +2267,11 @@ impl App {
         };
         // The corrupt/unreadable warning stays in the tag panel until the
         // first successful save (which moves a corrupt file to `.bak`).
-        self.tag_warning = warn.clone();
-        if let Some(message) = warn {
-            self.show_toast(message);
+        if let Some(warning) = warn {
+            self.show_toast(warning.message(strings));
+            self.tag_warning = Some(warning);
+        } else {
+            self.tag_warning = None;
         }
         self.book = Some(book);
         // Tag UI state belongs to the previous surah's book.
@@ -2215,9 +2294,10 @@ impl App {
         self.loaded_surah = None;
         if autoplay {
             if let Err(err) = player::open_file(&mpv, &video.path, resume) {
-                self.show_toast(format!(
-                    "Gagal memutar surah {number:03}: {}",
-                    err.message()
+                self.show_toast(fill2(
+                    strings.toast_play_surah_failed,
+                    format!("{number:03}"),
+                    err.message(strings),
                 ));
             }
             let _ = mpv.set_property_flag("pause", false);
@@ -2227,7 +2307,11 @@ impl App {
             self.autoplay_resume = resume;
         } else {
             if let Err(err) = player::open_file(&mpv, &video.path, 0.0) {
-                self.show_toast(format!("Gagal memuat surah {number:03}: {}", err.message()));
+                self.show_toast(fill2(
+                    strings.toast_load_surah_failed,
+                    format!("{number:03}"),
+                    err.message(strings),
+                ));
             }
             let _ = mpv.set_property_flag("pause", true);
             self.pending_seek = Some(resume);
@@ -2239,21 +2323,22 @@ impl App {
 
         // (5) Remember the last opened surah for the next start.
         self.settings.last_surah = Some(number);
-        if let Err(err) = settings::save(&paths.settings_file, &self.settings) {
-            self.show_toast(format!("Gagal menyimpan pengaturan: {err}"));
+        if let Err(err) = settings::save(&paths.settings_file, &self.settings, strings) {
+            self.show_toast(fill1(strings.toast_settings_save_failed, err));
         }
     }
 
     fn surah_panel(&mut self, ui: &mut egui::Ui) {
+        let strings = self.strings();
         // egui 0.38: `Panel::left` is the former `SidePanel::left`.
         egui::Panel::left("surah_panel")
             .resizable(true)
             .default_size(210.0)
             .show(ui, |ui| {
-                ui.heading("Surah");
+                ui.heading(strings.surah_heading);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Cari surah…")
+                        .hint_text(strings.surah_search_hint)
                         .desired_width(f32::INFINITY),
                 );
                 ui.add_space(4.0);
@@ -2268,7 +2353,14 @@ impl App {
                         // U+2022 BULLET (not U+25CF, which Ubuntu-Light lacks)
                         // renders in the proportional font.
                         let tag_marker = match self.tag_counts.get(&surah.number) {
-                            Some(&count) if count > 0 => format!(" • {count} tag"),
+                            Some(&count) if count > 0 => {
+                                let template = if count == 1 {
+                                    strings.tag_count_one
+                                } else {
+                                    strings.tag_count_many
+                                };
+                                fill1(template, count)
+                            }
                             _ => String::new(),
                         };
                         let label = format!(
@@ -2282,7 +2374,7 @@ impl App {
                             }
                         } else {
                             ui.add_enabled(false, egui::Button::new(label))
-                                .on_disabled_hover_text("file video tidak ada");
+                                .on_disabled_hover_text(strings.surah_no_video_tooltip);
                         }
                     }
                 });
@@ -2294,6 +2386,7 @@ impl App {
     }
 
     fn tag_panel(&mut self, ui: &mut egui::Ui) {
+        let strings = self.strings();
         // egui 0.38: `Panel::right` is the former `SidePanel::right`.
         egui::Panel::right("tag_panel")
             .resizable(true)
@@ -2301,11 +2394,14 @@ impl App {
             .show(ui, |ui| {
                 let count = self.book.as_ref().map_or(0, |book| book.tags().len());
                 ui.horizontal(|ui| {
-                    ui.heading(format!("Tag ({count})"));
+                    ui.heading(fill1(strings.tag_panel_heading, count));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .add_enabled(self.book.is_some(), egui::Button::new("+ Tambah"))
-                            .on_disabled_hover_text("Pilih surah dulu")
+                            .add_enabled(
+                                self.book.is_some(),
+                                egui::Button::new(strings.tag_add_button),
+                            )
+                            .on_disabled_hover_text(strings.tag_add_disabled_tooltip)
                             .clicked()
                         {
                             self.open_add_form();
@@ -2315,22 +2411,20 @@ impl App {
                 // Persistent warning for a corrupt/unreadable tag file: the
                 // toast is brief, but the next save would move the old file to
                 // `.bak` and overwrite it, so keep saying so until then.
-                if let Some(warning) = self.tag_warning.as_deref() {
-                    ui.colored_label(ui.visuals().error_fg_color, warning);
+                if let Some(warning) = self.tag_warning.as_ref() {
+                    let text = warning.message(strings);
+                    ui.colored_label(ui.visuals().error_fg_color, text);
                     ui.add_space(4.0);
                 }
                 if self.form.is_some() {
                     self.tag_form_ui(ui);
                 }
                 let Some(book) = self.book.as_ref() else {
-                    ui.label("Pilih surah dulu.");
+                    ui.label(strings.tag_pick_surah);
                     return;
                 };
                 if book.tags().is_empty() {
-                    ui.label(
-                        "Belum ada tag. Tekan T saat awal ayat dimulai; Shift+T untuk \
-                         menandai bagian lain di ayat yang sama.",
-                    );
+                    ui.label(strings.tag_empty_hint);
                     return;
                 }
 
@@ -2347,6 +2441,7 @@ impl App {
                     for (index, tag) in book.tags().iter().enumerate() {
                         tag_row_ui(
                             ui,
+                            strings,
                             index,
                             tag,
                             active_id == Some(tag.id),
@@ -2370,6 +2465,7 @@ impl App {
     }
 
     fn confirm_delete_modal(&mut self, ctx: &egui::Context) {
+        let strings = self.strings();
         let Some(id) = self.confirm_delete else {
             return;
         };
@@ -2386,13 +2482,13 @@ impl App {
         let mut cancel = false;
         let response = egui::Modal::new(egui::Id::unique("confirm_delete")).show(ctx, |ui| {
             ui.set_max_width(260.0);
-            ui.strong(format!("Hapus tag ayat {ayah}?"));
+            ui.strong(fill1(strings.confirm_delete_title, ayah));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Hapus").clicked() {
+                if ui.button(strings.confirm_delete_yes).clicked() {
                     delete = true;
                 }
-                if ui.button("Batal").clicked() {
+                if ui.button(strings.confirm_delete_cancel).clicked() {
                     cancel = true;
                 }
             });
@@ -2406,7 +2502,7 @@ impl App {
             }
             self.confirm_delete = None;
             if self.save_book() {
-                self.show_toast("Tag dihapus");
+                self.show_toast(strings.toast_tag_deleted);
                 self.refresh_loop_after_tag_change();
             }
         } else if cancel || response.backdrop_response.clicked() {
@@ -2419,8 +2515,9 @@ impl App {
         if !self.show_help {
             return;
         }
+        let strings = self.strings();
         let mut open = true;
-        egui::Window::new("Hotkey")
+        egui::Window::new(strings.help_title)
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
@@ -2429,9 +2526,9 @@ impl App {
                     .num_columns(2)
                     .spacing([16.0, 4.0])
                     .show(ui, |ui| {
-                        for (keys, action) in HOTKEYS {
-                            ui.label(egui::RichText::new(keys).monospace().strong());
-                            ui.label(action);
+                        for (keys, action) in strings.hotkeys {
+                            ui.label(egui::RichText::new(*keys).monospace().strong());
+                            ui.label(*action);
                             ui.end_row();
                         }
                     });
@@ -2441,10 +2538,78 @@ impl App {
         }
     }
 
+    /// Global settings dialog toggled by the "Pengaturan" / "Settings" button:
+    /// UI language and theme. Switching the language re-renders the whole UI
+    /// (including this dialog) in the new language immediately and persists
+    /// `settings.ui_lang`; switching the theme applies and persists it here.
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.show_settings {
+            return;
+        }
+        let mut open = true;
+        let mut close = false;
+        let mut chosen_lang: Option<&'static str> = None;
+        egui::Window::new(self.strings().settings_title)
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                let strings = self.strings();
+                egui::Grid::new("settings_grid")
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label(strings.settings_ui_language);
+                        let current = self.current_ui_language();
+                        let mut code = current.code;
+                        egui::ComboBox::from_id_salt("ui_lang_combo")
+                            .selected_text(current.label)
+                            .show_ui(ui, |ui| {
+                                for option in i18n::LANGUAGES {
+                                    ui.selectable_value(&mut code, option.code, option.label);
+                                }
+                            });
+                        if code != current.code {
+                            chosen_lang = Some(code);
+                        }
+                        ui.end_row();
+
+                        ui.label(strings.settings_theme);
+                        let mut theme = self.settings.theme;
+                        egui::ComboBox::from_id_salt("theme_combo")
+                            .selected_text(theme.label(strings))
+                            .show_ui(ui, |ui| {
+                                for option in ThemeChoice::ALL {
+                                    ui.selectable_value(&mut theme, option, option.label(strings));
+                                }
+                            });
+                        if theme != self.settings.theme {
+                            self.settings.theme = theme;
+                            crate::theme::apply(ui.ctx(), theme);
+                            self.save_settings();
+                        }
+                        ui.end_row();
+                    });
+                ui.add_space(8.0);
+                if ui.button(strings.settings_close).clicked() {
+                    close = true;
+                }
+            });
+        if let Some(code) = chosen_lang {
+            self.set_ui_lang(code);
+            // Redraw right away so every label (including the window title)
+            // shows the newly chosen language on the next frame.
+            ctx.request_repaint();
+        }
+        if !open || close {
+            self.show_settings = false;
+        }
+    }
+
     /// Keyboard shortcuts handled before any panel is drawn. Esc and `?` also
-    /// work while a form or the help window is open; the other shortcuts only
-    /// when no text field is focused and no form, confirmation dialog or help
-    /// window is open.
+    /// work while a form or a dialog is open; the other shortcuts only when no
+    /// text field is focused and no form, confirmation dialog, help window or
+    /// settings dialog is open.
     fn hotkeys(&mut self, ctx: &egui::Context) {
         // egui clears a focused TextEdit's (or DragValue edit's) focus on the
         // Escape frame itself, before `App::ui` runs, so
@@ -2456,12 +2621,15 @@ impl App {
         if typing {
             return;
         }
-        // Esc: exit fullscreen, then close the help window / form / dialog.
+        // Esc: exit fullscreen, then close the settings dialog / help window /
+        // form / confirmation dialog.
         let esc = !was_typing
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if esc {
             if self.fullscreen {
                 self.toggle_fullscreen(ctx);
+            } else if self.show_settings {
+                self.show_settings = false;
             } else if self.show_help {
                 self.show_help = false;
             } else if self.form.is_some() {
@@ -2470,8 +2638,9 @@ impl App {
                 self.confirm_delete = None;
             }
         }
-        // `?` toggles the help window, including closing it again.
-        if self.form.is_none() && self.confirm_delete.is_none() {
+        // `?` toggles the help window, including closing it again (not while
+        // the settings dialog is open).
+        if self.form.is_none() && self.confirm_delete.is_none() && !self.show_settings {
             let help = ctx.input_mut(|input| {
                 input.consume_key(egui::Modifiers::SHIFT, egui::Key::Questionmark)
             });
@@ -2479,7 +2648,11 @@ impl App {
                 self.show_help = !self.show_help;
             }
         }
-        if self.form.is_some() || self.confirm_delete.is_some() || self.show_help {
+        if self.form.is_some()
+            || self.confirm_delete.is_some()
+            || self.show_help
+            || self.show_settings
+        {
             return;
         }
         let (
@@ -2613,13 +2786,14 @@ impl App {
     }
 
     fn central_panel(&mut self, ui: &mut egui::Ui) {
+        let strings = self.strings();
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some(error) = &self.startup_error {
-                ui.heading("Pemutar Al-Quran");
+                ui.heading(BRAND);
                 ui.add_space(8.0);
                 ui.label(error);
                 ui.add_space(12.0);
-                if ui.button("Tutup").clicked() {
+                if ui.button(strings.error_close).clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 return;
@@ -2726,16 +2900,16 @@ impl App {
             let Some((number, info)) = current else {
                 if self.fullscreen {
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Pemutar Al-Quran").strong());
+                        ui.label(egui::RichText::new(BRAND).strong());
                     });
                 } else {
-                    ui.heading("Pemutar Al-Quran");
+                    ui.heading(BRAND);
                 }
                 let avail_rect = ui.available_rect_before_wrap();
                 let hint = if self.fullscreen {
-                    "Pilih surah (Esc untuk keluar layar penuh)"
+                    strings.placeholder_pick_surah_fullscreen
                 } else {
-                    "Pilih surah di kiri"
+                    strings.placeholder_pick_surah
                 };
                 ui.painter().text(
                     avail_rect.center(),
@@ -2751,14 +2925,13 @@ impl App {
                 .current_time_state()
                 .and_then(|(t, _)| self.book.as_ref().and_then(|book| book.active_tag(t)))
             {
-                Some(tag) => format!(
-                    "Ayat {}{}",
-                    tag.ayah,
-                    tag.note
-                        .as_ref()
-                        .map(|note| format!(" ({note})"))
-                        .unwrap_or_default()
-                ),
+                Some(tag) => {
+                    let verse = fill1(strings.verse_label, tag.ayah);
+                    match &tag.note {
+                        Some(note) => format!("{verse} ({note})"),
+                        None => verse,
+                    }
+                }
                 None => "–".into(),
             };
             let title = format!("{:03}  {}  ·  {label_tag_aktif}", number, info.name);
@@ -2859,6 +3032,7 @@ impl App {
 #[allow(clippy::too_many_arguments)]
 fn tag_form_fields(
     ui: &mut egui::Ui,
+    strings: &Strings,
     title: &str,
     ayah: &mut u16,
     note: &mut String,
@@ -2870,7 +3044,7 @@ fn tag_form_fields(
 ) -> FormAction {
     let mut action = FormAction::None;
     ui.strong(title);
-    ui.label("Nomor ayat");
+    ui.label(strings.form_ayah_label);
     if ui
         .add(
             egui::DragValue::new(ayah)
@@ -2884,12 +3058,12 @@ fn tag_form_fields(
     {
         *error = None;
     }
-    ui.label("Catatan (opsional)");
+    ui.label(strings.form_note_label);
     // `char_limit` truncates typed/pasted text to 40 chars on a char boundary.
     if ui
         .add(
             egui::TextEdit::singleline(note)
-                .hint_text("mis. tengah ayat")
+                .hint_text(strings.form_note_hint)
                 .char_limit(MAX_NOTE_LEN)
                 .desired_width(f32::INFINITY),
         )
@@ -2897,7 +3071,7 @@ fn tag_form_fields(
     {
         *error = None;
     }
-    ui.label("Mulai (detik)");
+    ui.label(strings.form_start_label);
     ui.horizontal(|ui| {
         let mut start_widget = egui::DragValue::new(start)
             .speed(0.05)
@@ -2916,17 +3090,14 @@ fn tag_form_fields(
         ui.label(egui::RichText::new(format_tag_time(*start)).weak());
     });
     if duration.is_none() {
-        ui.label(
-            egui::RichText::new("Durasi video belum diketahui; waktu mulai tidak dibatasi durasi.")
-                .weak(),
-        );
+        ui.label(egui::RichText::new(strings.form_duration_unknown).weak());
     }
     if ui
         .add_enabled(
             time_pos.is_some(),
-            egui::Button::new("Pakai posisi sekarang"),
+            egui::Button::new(strings.form_use_current),
         )
-        .on_disabled_hover_text("Posisi video belum tersedia")
+        .on_disabled_hover_text(strings.toast_position_unavailable)
         .clicked()
         && let Some(time_pos) = time_pos
     {
@@ -2937,7 +3108,7 @@ fn tag_form_fields(
     // shown immediately and "Simpan" stays disabled while the input is bad.
     let validation_error = validate_tag_fields(ayah_count, *ayah, *start, note, duration)
         .err()
-        .map(|err| err.message());
+        .map(|err| err.message(strings));
     let shown_error = validation_error.clone().or_else(|| error.clone());
     if let Some(message) = shown_error.as_deref() {
         let color = ui.visuals().error_fg_color;
@@ -2945,10 +3116,13 @@ fn tag_form_fields(
     }
     let valid = validation_error.is_none();
     ui.horizontal(|ui| {
-        if ui.add_enabled(valid, egui::Button::new("Simpan")).clicked() {
+        if ui
+            .add_enabled(valid, egui::Button::new(strings.form_save))
+            .clicked()
+        {
             action = FormAction::Save;
         }
-        if ui.button("Batal").clicked() {
+        if ui.button(strings.form_cancel).clicked() {
             action = FormAction::Cancel;
         }
     });
@@ -2961,6 +3135,7 @@ fn tag_form_fields(
 #[allow(clippy::too_many_arguments)]
 fn tag_row_ui(
     ui: &mut egui::Ui,
+    strings: &Strings,
     index: usize,
     tag: &Tag,
     is_active: bool,
@@ -2985,7 +3160,12 @@ fn tag_row_ui(
             .as_deref()
             .map(|note| format!(" · {note}"))
             .unwrap_or_default();
-        let title = format!("#{}  Ayat {}{}", index + 1, tag.ayah, note);
+        let title = fill3(
+            strings.tag_row_title,
+            index + 1,
+            fill1(strings.verse_label, tag.ayah),
+            note,
+        );
         let title_resp = ui.add(egui::Label::new(title).sense(egui::Sense::click()).wrap());
         if title_resp
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -3006,13 +3186,17 @@ fn tag_row_ui(
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .small_button("Hapus")
-                    .on_hover_text("Hapus tag")
+                    .small_button(strings.tag_delete_button)
+                    .on_hover_text(strings.tag_delete_tooltip)
                     .clicked()
                 {
                     *delete = Some(tag.id);
                 }
-                if ui.small_button("Edit").on_hover_text("Edit tag").clicked() {
+                if ui
+                    .small_button(strings.tag_edit_button)
+                    .on_hover_text(strings.tag_edit_tooltip)
+                    .clicked()
+                {
                     *edit = Some(tag.id);
                 }
             });
@@ -3036,6 +3220,7 @@ impl eframe::App for App {
         self.central_panel(ui);
         self.confirm_delete_modal(ui.ctx());
         self.help_window(ui.ctx());
+        self.settings_window(ui.ctx());
         self.toast_ui(ui.ctx());
     }
 
@@ -3047,9 +3232,16 @@ impl eframe::App for App {
                 eprintln!("{message}");
             }
             if let Some(paths) = self.paths.as_ref()
-                && let Err(err) = settings::save(&paths.settings_file, &self.settings)
+                && let Err(err) =
+                    settings::save(&paths.settings_file, &self.settings, self.strings())
             {
-                eprintln!("Gagal menyimpan pengaturan: {err:#}");
+                eprintln!(
+                    "{}",
+                    fill1(
+                        self.strings().toast_settings_save_failed,
+                        format!("{err:#}")
+                    )
+                );
             }
         }
         self.teardown(gl);

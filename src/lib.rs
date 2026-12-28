@@ -1,4 +1,5 @@
 pub mod app;
+pub mod i18n;
 pub mod looping;
 pub mod mpv;
 pub mod paths;

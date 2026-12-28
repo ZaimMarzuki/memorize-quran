@@ -1,3 +1,4 @@
+use crate::i18n::Strings;
 use crate::tags::{ACTIVE_EPS, TagBook};
 
 /// Keeps a loop's end this far away from the very end of the video (seconds).
@@ -58,46 +59,70 @@ pub enum LoopDecision {
     Off,
 }
 
+/// Why a loop could not be resolved; rendered for the UI in the active UI
+/// language with [`LoopError::message`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopError {
+    /// No loop mode is active.
+    Inactive,
+    /// The segment mode has no active tag at the playback position.
+    NoActiveTag,
+    /// The segment is empty (end not after start).
+    SegmentTooShort,
+    /// The range's start tag does not exist.
+    FromTagNotFound,
+    /// The range's end tag does not exist.
+    ToTagNotFound,
+    /// The range's end is not after its start.
+    EndBeforeStart,
+}
+
+impl LoopError {
+    /// Localized message suitable for showing to the user.
+    pub fn message(&self, strings: &Strings) -> String {
+        match self {
+            LoopError::Inactive => strings.loop_err_inactive.to_string(),
+            LoopError::NoActiveTag => strings.no_tag_at_position.to_string(),
+            LoopError::SegmentTooShort => strings.loop_err_segment_too_short.to_string(),
+            LoopError::FromTagNotFound => strings.loop_err_from_not_found.to_string(),
+            LoopError::ToTagNotFound => strings.loop_err_to_not_found.to_string(),
+            LoopError::EndBeforeStart => strings.loop_err_end_before_start.to_string(),
+        }
+    }
+}
+
 /// Loop interval for an active mode. `active_id` is the active tag id (for `Segment`).
-/// Errors are Indonesian messages meant for the user.
+/// Errors are [`LoopError`] values meant for the user.
 pub fn loop_interval(
     mode: LoopMode,
     book: &TagBook,
     active_id: Option<u64>,
     duration: f64,
-) -> Result<LoopInterval, String> {
+) -> Result<LoopInterval, LoopError> {
     match mode {
-        LoopMode::Off => Err("Loop tidak aktif".to_string()),
+        LoopMode::Off => Err(LoopError::Inactive),
         LoopMode::Segment => {
-            let id = active_id.ok_or_else(|| "Belum ada tag di posisi ini".to_string())?;
-            let tag = book
-                .get(id)
-                .ok_or_else(|| "Belum ada tag di posisi ini".to_string())?;
+            let id = active_id.ok_or(LoopError::NoActiveTag)?;
+            let tag = book.get(id).ok_or(LoopError::NoActiveTag)?;
             let start = tag.start;
             let end = match book.next_tag_id(id).and_then(|next| book.get(next)) {
                 Some(next) => next.start,
                 None => duration - VIDEO_END_MARGIN,
             };
             if end <= start {
-                return Err("Segmen tag terlalu pendek untuk di-loop".to_string());
+                return Err(LoopError::SegmentTooShort);
             }
             Ok(LoopInterval { start, end })
         }
         LoopMode::Range { from, to } => {
-            let from_tag = book
-                .get(from)
-                .ok_or_else(|| "Tag awal loop tidak ditemukan".to_string())?;
+            let from_tag = book.get(from).ok_or(LoopError::FromTagNotFound)?;
             let start = from_tag.start;
             let end = match to {
-                ToPoint::Tag(to_id) => {
-                    book.get(to_id)
-                        .ok_or_else(|| "Tag akhir loop tidak ditemukan".to_string())?
-                        .start
-                }
+                ToPoint::Tag(to_id) => book.get(to_id).ok_or(LoopError::ToTagNotFound)?.start,
                 ToPoint::VideoEnd => duration - VIDEO_END_MARGIN,
             };
             if end <= start {
-                return Err("Akhir loop harus setelah awal loop".to_string());
+                return Err(LoopError::EndBeforeStart);
             }
             Ok(LoopInterval { start, end })
         }
@@ -248,26 +273,37 @@ mod tests {
         );
     }
 
+    fn id_strings() -> &'static Strings {
+        crate::i18n::default_language().strings
+    }
+
+    fn en_strings() -> &'static Strings {
+        crate::i18n::language("en").unwrap().strings
+    }
+
     #[test]
     fn segment_without_active_is_err() {
         let book = book_with(&[(1, 10.0), (2, 20.0)]);
         let err = loop_interval(LoopMode::Segment, &book, None, DURATION).unwrap_err();
-        assert_eq!(err, "Belum ada tag di posisi ini");
-        assert!(loop_interval(LoopMode::Segment, &book, Some(99), DURATION).is_err());
+        assert_eq!(err, LoopError::NoActiveTag);
+        assert_eq!(
+            loop_interval(LoopMode::Segment, &book, Some(99), DURATION),
+            Err(LoopError::NoActiveTag)
+        );
     }
 
     #[test]
     fn segment_zero_length_is_err() {
         let book = book_with(&[(1, 10.0), (2, 10.0)]);
         let err = loop_interval(LoopMode::Segment, &book, Some(1), DURATION).unwrap_err();
-        assert_eq!(err, "Segmen tag terlalu pendek untuk di-loop");
+        assert_eq!(err, LoopError::SegmentTooShort);
     }
 
     #[test]
     fn segment_last_tag_too_close_to_end_is_err() {
         let book = book_with(&[(1, 99.96)]);
         let err = loop_interval(LoopMode::Segment, &book, Some(1), DURATION).unwrap_err();
-        assert_eq!(err, "Segmen tag terlalu pendek untuk di-loop");
+        assert_eq!(err, LoopError::SegmentTooShort);
     }
 
     #[test]
@@ -326,7 +362,7 @@ mod tests {
             DURATION,
         )
         .unwrap_err();
-        assert_eq!(err, "Akhir loop harus setelah awal loop");
+        assert_eq!(err, LoopError::EndBeforeStart);
 
         let err = loop_interval(
             LoopMode::Range {
@@ -338,7 +374,7 @@ mod tests {
             DURATION,
         )
         .unwrap_err();
-        assert_eq!(err, "Akhir loop harus setelah awal loop");
+        assert_eq!(err, LoopError::EndBeforeStart);
 
         let err = loop_interval(
             LoopMode::Range {
@@ -350,7 +386,7 @@ mod tests {
             DURATION,
         )
         .unwrap_err();
-        assert_eq!(err, "Tag awal loop tidak ditemukan");
+        assert_eq!(err, LoopError::FromTagNotFound);
 
         let err = loop_interval(
             LoopMode::Range {
@@ -362,7 +398,7 @@ mod tests {
             DURATION,
         )
         .unwrap_err();
-        assert_eq!(err, "Tag akhir loop tidak ditemukan");
+        assert_eq!(err, LoopError::ToTagNotFound);
 
         let late = book_with(&[(1, 99.96)]);
         let err = loop_interval(
@@ -375,10 +411,29 @@ mod tests {
             DURATION,
         )
         .unwrap_err();
-        assert_eq!(err, "Akhir loop harus setelah awal loop");
+        assert_eq!(err, LoopError::EndBeforeStart);
 
         let err = loop_interval(LoopMode::Off, &book, None, DURATION).unwrap_err();
-        assert_eq!(err, "Loop tidak aktif");
+        assert_eq!(err, LoopError::Inactive);
+    }
+
+    #[test]
+    fn loop_error_messages_are_localized() {
+        let cases = [
+            (LoopError::Inactive, "tidak aktif", "not active"),
+            (LoopError::NoActiveTag, "Belum ada tag", "No tag"),
+            (LoopError::SegmentTooShort, "terlalu pendek", "too short"),
+            (LoopError::FromTagNotFound, "awal loop", "start tag"),
+            (LoopError::ToTagNotFound, "akhir loop", "end tag"),
+            (LoopError::EndBeforeStart, "harus setelah", "must be after"),
+        ];
+        for (err, id_part, en_part) in cases {
+            let id_msg = err.message(id_strings());
+            let en_msg = err.message(en_strings());
+            assert!(id_msg.contains(id_part), "id: {id_msg}");
+            assert!(en_msg.contains(en_part), "en: {en_msg}");
+            assert!(!en_msg.contains("Loop dimatikan"), "en: {en_msg}");
+        }
     }
 
     #[test]

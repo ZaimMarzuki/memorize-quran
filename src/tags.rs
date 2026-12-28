@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{Strings, fill1, fill2};
+
 /// Tolerance when deciding which tag is active at a playback position (seconds).
 pub const ACTIVE_EPS: f64 = 0.05;
 /// Maximum length of a tag note, in characters.
@@ -32,26 +34,61 @@ pub enum TagError {
 }
 
 impl TagError {
-    /// Indonesian message suitable for showing to the user.
-    pub fn message(&self) -> String {
+    /// Message in `strings`' language, suitable for showing to the user.
+    pub fn message(&self, strings: &Strings) -> String {
         match self {
-            TagError::AyahOutOfRange { max } => {
-                format!("Nomor ayat harus antara 1 dan {max}")
-            }
-            TagError::StartInvalid => "Waktu mulai tidak valid".to_string(),
-            TagError::StartAfterDuration { duration } => {
-                format!("Waktu mulai melebihi durasi video ({duration:.2} detik)")
-            }
-            TagError::NoteTooLong => {
-                format!("Catatan maksimal {MAX_NOTE_LEN} karakter")
-            }
+            TagError::AyahOutOfRange { max } => fill1(strings.tag_err_ayah_range, max),
+            TagError::StartInvalid => strings.tag_err_start_invalid.to_string(),
+            TagError::StartAfterDuration { duration } => fill1(
+                strings.tag_err_start_after_duration,
+                format!("{duration:.2}"),
+            ),
+            TagError::NoteTooLong => fill1(strings.tag_err_note_too_long, MAX_NOTE_LEN),
         }
     }
 }
 
 impl fmt::Display for TagError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message())
+        f.write_str(&self.message(crate::i18n::default_language().strings))
+    }
+}
+
+/// Reason a tag file was rejected as corrupt by [`TagBook::load`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CorruptReason {
+    /// The file is not valid JSON in the tag-file shape.
+    InvalidJson,
+    /// The file parsed but failed content validation (version, surah, ids,
+    /// ayah range, start time, note length).
+    InvalidContent,
+}
+
+/// Why [`TagBook::load`] started with an empty book; rendered for the UI in
+/// the active UI language with [`TagLoadWarning::message`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum TagLoadWarning {
+    /// The file exists but could not be read (I/O error detail).
+    Unreadable { surah: u16, error: String },
+    /// The file was rejected as corrupt; the next save backs it up to `.bak`.
+    Corrupt { surah: u16, reason: CorruptReason },
+}
+
+impl TagLoadWarning {
+    /// Localized warning suitable for showing to the user.
+    pub fn message(&self, strings: &Strings) -> String {
+        match self {
+            TagLoadWarning::Unreadable { surah, error } => {
+                fill2(strings.tag_warning_unreadable, surah, error)
+            }
+            TagLoadWarning::Corrupt { surah, reason } => {
+                let reason = match reason {
+                    CorruptReason::InvalidJson => strings.tag_corrupt_reason_json,
+                    CorruptReason::InvalidContent => strings.tag_corrupt_reason_content,
+                };
+                fill2(strings.tag_warning_corrupt, surah, reason)
+            }
+        }
     }
 }
 
@@ -99,8 +136,9 @@ impl TagBook {
     ///
     /// Returns `(empty, None)` when the file does not exist. A corrupt or
     /// invalid file yields an empty book that remembers the corrupt path (so
-    /// the next save moves it to `.bak`) plus an Indonesian warning.
-    pub fn load(tags_dir: &Path, surah: u16, ayah_count: u16) -> (TagBook, Option<String>) {
+    /// the next save moves it to `.bak`) plus a warning describing what
+    /// happened (localized by the UI with [`TagLoadWarning::message`]).
+    pub fn load(tags_dir: &Path, surah: u16, ayah_count: u16) -> (TagBook, Option<TagLoadWarning>) {
         let path = tag_file_path(tags_dir, surah);
         let raw = match fs::read_to_string(&path) {
             Ok(raw) => raw,
@@ -108,18 +146,19 @@ impl TagBook {
                 return (TagBook::empty(surah, ayah_count), None);
             }
             Err(err) => {
-                let warning = format!(
-                    "File tag surah {surah} tidak dapat dibaca ({err}); tag dimulai kosong."
-                );
+                let warning = TagLoadWarning::Unreadable {
+                    surah,
+                    error: err.to_string(),
+                };
                 return (TagBook::empty(surah, ayah_count), Some(warning));
             }
         };
 
         let Ok(mut file) = serde_json::from_str::<TagFile>(&raw) else {
-            return corrupt_book(surah, ayah_count, &path, "format JSON tidak valid");
+            return corrupt_book(surah, ayah_count, &path, CorruptReason::InvalidJson);
         };
         if !validate_loaded(&file, surah, ayah_count) {
-            return corrupt_book(surah, ayah_count, &path, "isi tidak valid");
+            return corrupt_book(surah, ayah_count, &path, CorruptReason::InvalidContent);
         }
 
         sort_tags(&mut file.tags);
@@ -149,12 +188,17 @@ impl TagBook {
     /// Tags are sorted first, `tags_dir` is created if needed, the JSON is
     /// written to `NNN.json.tmp`, a pending corrupt file is moved to
     /// `NNN.json.bak`, and finally the temp file replaces `NNN.json`.
-    pub fn save(&mut self, tags_dir: &Path, video_file: Option<&str>) -> anyhow::Result<()> {
+    pub fn save(
+        &mut self,
+        tags_dir: &Path,
+        video_file: Option<&str>,
+        strings: &Strings,
+    ) -> anyhow::Result<()> {
         self.video_file = video_file.map(str::to_owned);
         sort_tags(&mut self.tags);
 
         fs::create_dir_all(tags_dir)
-            .with_context(|| format!("gagal membuat folder tag {}", tags_dir.display()))?;
+            .with_context(|| fill1(strings.tag_save_err_create_dir, tags_dir.display()))?;
         let path = tag_file_path(tags_dir, self.surah);
         let tmp = tag_tmp_path(tags_dir, self.surah);
         let file = TagFile {
@@ -165,8 +209,9 @@ impl TagBook {
             next_id: Some(self.next_id),
             tags: self.tags.clone(),
         };
-        let json = serde_json::to_string_pretty(&file).context("gagal membuat JSON tag")?;
-        fs::write(&tmp, json).with_context(|| format!("gagal menulis {}", tmp.display()))?;
+        let json = serde_json::to_string_pretty(&file)
+            .with_context(|| strings.tag_save_err_serialize.to_string())?;
+        fs::write(&tmp, json).with_context(|| fill1(strings.tag_save_err_write, tmp.display()))?;
 
         if let Some(corrupt) = self.corrupt_backup.as_ref()
             && corrupt.exists()
@@ -174,19 +219,18 @@ impl TagBook {
             let bak = corrupt.with_extension("json.bak");
             if bak.exists() {
                 fs::remove_file(&bak)
-                    .with_context(|| format!("gagal menghapus {}", bak.display()))?;
+                    .with_context(|| fill1(strings.tag_save_err_remove_backup, bak.display()))?;
             }
             fs::rename(corrupt, &bak).with_context(|| {
-                format!(
-                    "gagal mencadangkan {} ke {}",
+                fill2(
+                    strings.tag_save_err_backup,
                     corrupt.display(),
-                    bak.display()
+                    bak.display(),
                 )
             })?;
         }
-        fs::rename(&tmp, &path).with_context(|| {
-            format!("gagal memindahkan {} ke {}", tmp.display(), path.display())
-        })?;
+        fs::rename(&tmp, &path)
+            .with_context(|| fill2(strings.tag_save_err_rename, tmp.display(), path.display()))?;
 
         self.corrupt_backup = None;
         Ok(())
@@ -488,13 +532,11 @@ fn corrupt_book(
     surah: u16,
     ayah_count: u16,
     path: &Path,
-    reason: &str,
-) -> (TagBook, Option<String>) {
+    reason: CorruptReason,
+) -> (TagBook, Option<TagLoadWarning>) {
     let mut book = TagBook::empty(surah, ayah_count);
     book.corrupt_backup = Some(path.to_path_buf());
-    let warning = format!(
-        "File tag surah {surah} rusak ({reason}); tag dimulai kosong. File lama akan dicadangkan ke .bak saat disimpan."
-    );
+    let warning = TagLoadWarning::Corrupt { surah, reason };
     (book, Some(warning))
 }
 
@@ -504,6 +546,14 @@ mod tests {
     use crate::surahs::surah_info;
     use std::fs;
     use tempfile::tempdir;
+
+    fn id_strings() -> &'static Strings {
+        crate::i18n::default_language().strings
+    }
+
+    fn en_strings() -> &'static Strings {
+        crate::i18n::language("en").unwrap().strings
+    }
 
     fn book(surah: u16) -> TagBook {
         let ayah_count = surah_info(surah).unwrap().ayah_count;
@@ -520,7 +570,7 @@ mod tests {
         let mut b = book(2);
         b.add_tag(1, 5.0, Some("awal".into()), None).unwrap();
         b.add_tag(2, 12.5, None, None).unwrap();
-        b.save(dir.path(), Some("f.mp4")).unwrap();
+        b.save(dir.path(), Some("f.mp4"), id_strings()).unwrap();
 
         let raw = fs::read_to_string(dir.path().join("002.json")).unwrap();
         let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -769,7 +819,7 @@ mod tests {
         let dir = tmp();
         let mut b = book(2);
         b.add_tag(1, 10.0, None, None).unwrap();
-        b.save(dir.path(), Some("f.mp4")).unwrap();
+        b.save(dir.path(), Some("f.mp4"), id_strings()).unwrap();
 
         assert!(!dir.path().join("002.json.tmp").exists());
         let raw = fs::read_to_string(dir.path().join("002.json")).unwrap();
@@ -779,7 +829,7 @@ mod tests {
         assert_eq!(json["tags"].as_array().unwrap().len(), 1);
 
         let nested = dir.path().join("nested").join("tags");
-        b.save(&nested, Some("f.mp4")).unwrap();
+        b.save(&nested, Some("f.mp4"), id_strings()).unwrap();
         assert!(nested.join("002.json").exists());
         assert!(!nested.join("002.json.tmp").exists());
     }
@@ -791,11 +841,23 @@ mod tests {
 
         let (mut b, warning) = TagBook::load(dir.path(), 2, 286);
         assert!(b.tags().is_empty());
-        assert!(warning.is_some());
+        let warning = warning.expect("corrupt file must warn");
+        assert_eq!(
+            warning,
+            TagLoadWarning::Corrupt {
+                surah: 2,
+                reason: CorruptReason::InvalidJson
+            }
+        );
+        let msg = warning.message(id_strings());
+        assert!(msg.contains("rusak") && msg.contains("2"), "id: {msg}");
+        let msg = warning.message(en_strings());
+        assert!(msg.contains("corrupt") && msg.contains("2"), "en: {msg}");
+        assert!(!msg.contains("rusak"), "en: {msg}");
 
         let id = b.add_tag(1, 10.0, None, None).unwrap();
         assert_eq!(id, 1);
-        b.save(dir.path(), Some("f.mp4")).unwrap();
+        b.save(dir.path(), Some("f.mp4"), id_strings()).unwrap();
 
         assert_eq!(
             fs::read_to_string(dir.path().join("002.json.bak")).unwrap(),
@@ -831,7 +893,14 @@ mod tests {
         for case in cases {
             fs::write(dir.path().join("002.json"), &case).unwrap();
             let (b, warning) = TagBook::load(dir.path(), 2, 286);
-            assert!(warning.is_some(), "expected warning for {case}");
+            assert_eq!(
+                warning,
+                Some(TagLoadWarning::Corrupt {
+                    surah: 2,
+                    reason: CorruptReason::InvalidContent
+                }),
+                "expected warning for {case}"
+            );
             assert!(b.tags().is_empty(), "expected empty tags for {case}");
             assert_eq!(b.video_file, None, "expected no video_file for {case}");
         }
@@ -858,7 +927,7 @@ mod tests {
         let id = b.add_tag(3, 30.0, None, None).unwrap();
         assert_eq!(id, 10);
 
-        b.save(dir.path(), None).unwrap();
+        b.save(dir.path(), None, id_strings()).unwrap();
         let raw = fs::read_to_string(dir.path().join("002.json")).unwrap();
         let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(json["next_id"], 11);
@@ -871,7 +940,7 @@ mod tests {
         assert_eq!(b.last_position(), 0.0);
         b.set_last_position(42.5);
         assert_eq!(b.last_position(), 42.5);
-        b.save(dir.path(), None).unwrap();
+        b.save(dir.path(), None, id_strings()).unwrap();
 
         let (loaded, warning) = TagBook::load(dir.path(), 2, 286);
         assert!(warning.is_none());
@@ -885,7 +954,7 @@ mod tests {
         let mut b = book(1);
         b.add_tag(1, 1.0, None, None).unwrap();
         b.add_tag(2, 2.0, None, None).unwrap();
-        b.save(dir.path(), None).unwrap();
+        b.save(dir.path(), None, id_strings()).unwrap();
         fs::write(dir.path().join("002.json"), "rusak").unwrap();
         fs::write(dir.path().join("notes.txt"), "{}").unwrap();
         fs::write(dir.path().join("115.json"), r#"{"tags": []}"#).unwrap();
@@ -988,14 +1057,49 @@ mod tests {
     }
 
     #[test]
-    fn error_messages_are_indonesian() {
+    fn error_messages_are_localized() {
         let after = TagError::StartAfterDuration { duration: 100.0 };
-        assert!(after.message().contains("durasi"));
+        assert!(after.message(id_strings()).contains("durasi"));
+        assert!(after.message(en_strings()).contains("duration"));
+        assert!(after.message(en_strings()).contains("100.00"));
+        // `Display` keeps the default (Indonesian) text.
         assert!(after.to_string().contains("durasi"));
+
         let ayah = TagError::AyahOutOfRange { max: 286 };
-        assert!(ayah.message().contains("ayat"));
+        assert!(ayah.message(id_strings()).contains("ayat"));
+        assert!(ayah.message(en_strings()).contains("Verse"));
+        assert!(ayah.message(en_strings()).contains("286"));
         assert!(ayah.to_string().contains("ayat"));
-        assert!(!TagError::StartInvalid.message().is_empty());
-        assert!(!TagError::NoteTooLong.message().is_empty());
+
+        let invalid = TagError::StartInvalid;
+        assert!(!invalid.message(id_strings()).is_empty());
+        assert!(!invalid.message(en_strings()).is_empty());
+        assert_ne!(invalid.message(id_strings()), invalid.message(en_strings()));
+
+        let note = TagError::NoteTooLong;
+        assert!(note.message(id_strings()).contains("40"));
+        assert!(note.message(en_strings()).contains("40"));
+        assert_ne!(note.message(id_strings()), note.message(en_strings()));
+    }
+
+    #[test]
+    fn corrupt_warning_distinguishes_json_and_content_in_both_languages() {
+        for (reason, id_word, en_word) in [
+            (CorruptReason::InvalidJson, "JSON", "JSON"),
+            (CorruptReason::InvalidContent, "isi", "content"),
+        ] {
+            let warning = TagLoadWarning::Corrupt { surah: 3, reason };
+            let id_msg = warning.message(id_strings());
+            let en_msg = warning.message(en_strings());
+            assert!(
+                id_msg.contains("surah 3") && id_msg.contains(id_word),
+                "{id_msg}"
+            );
+            assert!(
+                en_msg.contains("surah 3") && en_msg.contains(en_word),
+                "{en_msg}"
+            );
+            assert!(id_msg.contains(".bak") && en_msg.contains(".bak"));
+        }
     }
 }

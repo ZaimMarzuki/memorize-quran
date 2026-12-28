@@ -1,10 +1,12 @@
 //! Selectable color themes ("Tema").
 //!
 //! The user's choice is stored in `settings.json` (`theme`) and applied at
-//! startup and whenever another option is picked in the "Tema" switcher.
+//! startup and whenever another option is picked in the settings dialog.
 
 use eframe::egui::{self, Color32, Stroke};
 use serde::{Deserialize, Serialize};
+
+use crate::i18n::Strings;
 
 /// The color theme chosen by the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -30,13 +32,13 @@ impl ThemeChoice {
         ThemeChoice::Blue,
     ];
 
-    /// Indonesian label shown in the switcher.
-    pub fn label(self) -> &'static str {
+    /// Localized label shown in the theme picker.
+    pub fn label(self, strings: &Strings) -> &'static str {
         match self {
-            Self::Dark => "Gelap",
-            Self::Light => "Terang",
-            Self::Green => "Hijau",
-            Self::Blue => "Biru",
+            Self::Dark => strings.theme_dark,
+            Self::Light => strings.theme_light,
+            Self::Green => strings.theme_green,
+            Self::Blue => strings.theme_blue,
         }
     }
 
@@ -214,17 +216,23 @@ mod tests {
     }
 
     #[test]
-    fn labels_are_distinct_indonesian_words() {
-        let labels: Vec<&str> = ThemeChoice::ALL.iter().map(|t| t.label()).collect();
-        assert_eq!(labels, ["Gelap", "Terang", "Hijau", "Biru"]);
-        for (i, label) in labels.iter().enumerate() {
-            assert!(!label.is_empty());
-            assert!(
-                label.chars().all(|c| c.is_ascii_alphabetic()),
-                "label {label:?} should be a plain word"
-            );
-            for other in &labels[i + 1..] {
-                assert_ne!(label, other, "labels must be distinct");
+    fn labels_are_distinct_localized_words() {
+        for (code, expected) in [
+            ("id", ["Gelap", "Terang", "Hijau", "Biru"]),
+            ("en", ["Dark", "Light", "Green", "Blue"]),
+        ] {
+            let strings = crate::i18n::language(code).unwrap().strings;
+            let labels: Vec<&str> = ThemeChoice::ALL.iter().map(|t| t.label(strings)).collect();
+            assert_eq!(labels, expected, "{code}");
+            for (i, label) in labels.iter().enumerate() {
+                assert!(!label.is_empty());
+                assert!(
+                    label.chars().all(|c| c.is_ascii_alphabetic()),
+                    "label {label:?} should be a plain word"
+                );
+                for other in &labels[i + 1..] {
+                    assert_ne!(label, other, "labels must be distinct");
+                }
             }
         }
     }

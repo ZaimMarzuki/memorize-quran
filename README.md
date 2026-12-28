@@ -7,7 +7,7 @@
 <p align="center">
   <b>Pemutar video Al-Quran untuk menghafal — ditulis dari nol dengan Rust di sisi aplikasi (egui + OpenGL) dan libmpv sebagai mesin putar.</b><br>
   Tandai ayat di detik mana pun sambil menonton, lompat, loop setengah ayat atau rentang antar tag,<br>
-  baca terjemahan Indonesia dan Inggris, dan pilih tema — native, offline, dan cepat. Tanpa Electron, tanpa web view.
+  baca terjemahan Indonesia dan Inggris, pilih bahasa antarmuka serta tema — native, offline, dan cepat. Tanpa Electron, tanpa web view.
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
   <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2f7bf5?style=flat-square&logo=windows">
   <img alt="UI: egui 0.38" src="https://img.shields.io/badge/UI-egui%200.38-16a34a?style=flat-square">
   <img alt="Playback: libmpv" src="https://img.shields.io/badge/playback-libmpv-6913d6?style=flat-square">
-  <img alt="Tes: 107 lulus" src="https://img.shields.io/badge/tes-107%20lulus-2ea44f?style=flat-square">
+  <img alt="Tes: 120 lulus" src="https://img.shields.io/badge/tes-120%20lulus-2ea44f?style=flat-square">
 </p>
 
 <p align="center">
@@ -75,7 +75,8 @@
 - **Geser penanda di seek bar** — atur waktu mulai tag dengan menggeser penandanya; tahan `Shift` untuk gerakan halus 0,1×, atau pakai `Alt+←`/`Alt+→` per 50 ms (`Alt+Shift` per 10 ms).
 - **Loop** — `Segmen ini` (mengikuti tag aktif), `Rentang` antar dua tag atau sampai `Akhir video`, jumlah ulangan ∞/1×/3×/5×/10×, hotkey `L`.
 - **Terjemahan** — Indonesia (Kemenag RI, QuranEnc v1.0.1) dan Inggris (Noor International Center, QuranEnc v1.1.2); pilih bahasa lewat daftar di panel, pilihan tersimpan di `settings.json`. Tertanam per surah di dalam exe.
-- **4 tema** — Gelap, Terang, Hijau (hijau muda), Biru (biru muda); pilihan tersimpan di `settings.json`.
+- **4 tema** — Gelap, Terang, Hijau (hijau muda), Biru (biru muda); dipilih di dialog **Pengaturan** dan tersimpan di `settings.json`.
+- **Bahasa antarmuka** — Indonesia (bawaan) dan English; diganti kapan saja lewat dialog **Pengaturan** dan langsung berlaku tanpa restart. Seluruh teks UI — panel, tombol, tooltip, jendela hotkey, toast, hingga pesan kesalahan/validasi — mengikuti bahasa antarmuka; pilihan tersimpan di `settings.json` (`ui_lang`).
 - **Kontrol lengkap** — play/pause, seek bar dengan penanda tag, kecepatan 0,5×–2×, volume, bisu, layar penuh tanpa bingkai, replay saat video selesai, lanjut dari posisi terakhir.
 - **Tahan banting** — penyimpanan atomik, pemulihan file tag rusak (`.bak`), dan layar error yang jelas bila `libmpv-2.dll` atau folder video tidak ditemukan.
 
@@ -87,6 +88,8 @@ Terjemahan Al-Quran berbahasa **Indonesia** dan **English** tertanam di dalam ap
 - **English** — Noor International Center melalui QuranEnc, edisi `english_saheeh` v1.1.2 ("English Translation - Noor International Center"). Teks ditampilkan apa adanya dari sumbernya, termasuk nomor ayat di awal (`(n)`) dan penanda catatan kaki seperti `[2]`. Baris kredit: `Translation: Noor International Center · QuranEnc v1.1.2`.
 
 Pilihan bahasa ada di daftar (`ComboBox`) di ujung kanan baris judul panel, dengan baris kredit bahasa yang aktif di sebelah kirinya. Pilihan langsung berlaku dan tersimpan di `settings.json` lewat field `translation_lang` (mis. `"id"` atau `"en"`), jadi bahasa yang terakhir dipilih menjadi bawaan saat aplikasi dibuka lagi. Bila `translation_lang` berisi kode yang tidak dikenal, aplikasi memakai bahasa pertama di `languages.json` dan membetulkan nilai tersimpannya.
+
+Bahasa terjemahan ini terpisah dari bahasa antarmuka aplikasi (lihat [Bahasa antarmuka](#bahasa-antarmuka)): mengganti bahasa antarmuka tidak mengubah bahasa terjemahan di panel, dan sebaliknya.
 
 ### Format data
 
@@ -122,7 +125,7 @@ Pilihan bahasa ada di daftar (`ComboBox`) di ujung kanan baris judul panel, deng
 
 ## Tema
 
-Pilihan tema ada di daftar `Tema` pada baris kontrol (di bawah seek bar, setelah tombol `?`). Tema langsung berganti saat dipilih dan tersimpan di `settings.json` lewat field `theme`:
+Tema dipilih di dialog **Pengaturan**, yang dibuka lewat tombol `Pengaturan` di baris kontrol (di bawah seek bar, di antara `Layar penuh` dan `?`). Dialog ini berisi **Bahasa antarmuka** dan **Tema**. Tema langsung berganti saat dipilih dan tersimpan di `settings.json` lewat field `theme`:
 
 - **Gelap** (`"dark"`, bawaan) — tampilan gelap standar.
 - **Terang** (`"light"`) — tampilan terang standar.
@@ -139,6 +142,14 @@ File `settings.json` lama yang belum punya `"theme"` tetap dimuat dan memakai te
   <img src="docs/images/theme-blue.jpg" width="49%" alt="Tema Biru">
 </p>
 
+### Bahasa antarmuka
+
+Dialog **Pengaturan** juga berisi pilihan bahasa antarmuka: **Indonesia** (bawaan) dan **English**. Begitu bahasa diganti, seluruh teks antarmuka langsung berganti tanpa restart — label panel, tombol, tooltip, jendela bantuan hotkey, dialog, toast, dan pesan kesalahan/validasi (termasuk nama tema, mis. Gelap/Terang ↔ Dark/Light). Pilihan tersimpan di `settings.json` lewat field `ui_lang` (`"id"` atau `"en"`); file lama tanpa field itu dimuat sebagai `"id"`. Kode yang tidak dikenal jatuh kembali ke Indonesia dan nilai tersimpannya dibetulkan.
+
+Yang tidak ikut diterjemahkan: nama surah, isi terjemahan beserta baris kreditnya, nama asli bahasa di daftar pilihan (`Indonesia`, `English`), dan merek `Pemutar Al-Quran` (judul jendela serta layar error/petunjuk).
+
+Menambah bahasa antarmuka baru cukup dengan satu `const Strings` baru di `src/i18n.rs` (kompilator memastikan semua field teks terisi) lalu satu entri di `LANGUAGES` (`code`, nama asli, `&Strings`); entri pertama adalah bahasa bawaan. Semua teks UI diambil dari `Strings` bahasa aktif, jadi tidak ada teks UI yang perlu diubah di tempat lain.
+
 ## Cara pakai
 
 - Klik surah di panel kiri untuk membuka dan memutar (mulai dari `last_position`). Surah yang punya tag menampilkan penanda `• N tag`.
@@ -146,6 +157,7 @@ File `settings.json` lama yang belum punya `"theme"` tetap dimuat dan memakai te
 - Klik baris tag, tombol `Tag <`/`Tag >`, atau `↑`/`↓` untuk lompat.
 - Penanda tag di seek bar bisa diklik-lalu-digeser ke kiri/kanan untuk mengatur waktu mulainya (tahan `Shift` saat menggeser untuk gerakan halus 0,1×). Klik penanda tanpa menggeser = lompat ke tag itu sekaligus memilihnya. Tag terpilih juga bisa digeser dengan `Alt+←`/`Alt+→` per 50 ms (`Alt+Shift+←`/`Alt+Shift+→` per 10 ms). Perubahan langsung disimpan; loop yang aktif ikut menyesuaikan.
 - Tombol `Edit` / `Hapus` di baris tag untuk mengubah catatan, nomor ayat, waktu mulai, atau menghapus tag (dengan konfirmasi).
+- Tombol `Pengaturan` di baris kontrol membuka dialog pengaturan untuk mengganti bahasa antarmuka (Indonesia/English) dan tema; `Esc` atau tombol `Tutup`/`Close` menutupnya, dan selama dialog terbuka hotkey lain tidak aktif.
 - Tombol `?` di baris kontrol membuka daftar hotkey; mengetik di kolom teks (cari, catatan, form) tidak memicu hotkey.
 
 ### Hotkey
@@ -190,7 +202,7 @@ Struktur data di folder data root:
 <root>/
 ├─ Al-Quran/        video per surah (tidak diubah aplikasi)
 ├─ tags/NNN.json    tag + posisi terakhir per surah (dibuat otomatis)
-└─ settings.json    volume, mute, speed, last_surah, theme, translation_lang (dibuat otomatis)
+└─ settings.json    volume, mute, speed, last_surah, theme, translation_lang, ui_lang (dibuat otomatis)
 ```
 
 Contoh `tags/002.json`:
@@ -224,7 +236,8 @@ Contoh `settings.json`:
   "speed": 1.0,
   "last_surah": 1,
   "theme": "dark",
-  "translation_lang": "id"
+  "translation_lang": "id",
+  "ui_lang": "id"
 }
 ```
 
@@ -318,7 +331,7 @@ Skrip menjalankan `cargo build --release`, membuat `dist/`, lalu menyalin `quran
 cargo test
 ```
 
-107 tes otomatis: 99 unit test (tags, surahs, paths, settings, theme, looping, timefmt, translation, render, player, app) dan 8 tes integrasi libmpv (butuh `libmpv-2.dll` dan video 001 di `Al-Quran/`).
+120 tes otomatis: 112 unit test (tags, surahs, paths, settings, theme, looping, timefmt, translation, render, player, i18n, app) dan 8 tes integrasi libmpv (butuh `libmpv-2.dll` dan video 001 di `Al-Quran/`).
 
 ## Kredit & lisensi
 
