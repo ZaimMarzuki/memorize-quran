@@ -15,7 +15,7 @@
   <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2f7bf5?style=flat-square&logo=windows">
   <img alt="UI: egui 0.38" src="https://img.shields.io/badge/UI-egui%200.38-16a34a?style=flat-square">
   <img alt="Playback: libmpv" src="https://img.shields.io/badge/playback-libmpv-6913d6?style=flat-square">
-  <img alt="Tes: 120 lulus" src="https://img.shields.io/badge/tes-120%20lulus-2ea44f?style=flat-square">
+  <img alt="Tes: 121 lulus" src="https://img.shields.io/badge/tes-121%20lulus-2ea44f?style=flat-square">
 </p>
 
 <p align="center">
@@ -331,7 +331,7 @@ Skrip menjalankan `cargo build --release`, membuat `dist/`, lalu menyalin `quran
 cargo test
 ```
 
-120 tes otomatis: 112 unit test (tags, surahs, paths, settings, theme, looping, timefmt, translation, render, player, i18n, app) dan 8 tes integrasi libmpv (butuh `libmpv-2.dll` dan video 001 di `Al-Quran/`).
+121 tes otomatis: 113 unit test (tags, surahs, paths, settings, theme, looping, timefmt, translation, render, player, i18n, app) dan 8 tes integrasi libmpv (butuh `libmpv-2.dll` dan video 001 di `Al-Quran/`).
 
 ## Kredit & lisensi
 

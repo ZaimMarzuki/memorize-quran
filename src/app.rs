@@ -2518,6 +2518,11 @@ impl App {
         let strings = self.strings();
         let mut open = true;
         egui::Window::new(strings.help_title)
+            // Stable id: the title follows the UI language ("Hotkey" /
+            // "Hotkeys"), and egui's default id is derived from the title, so
+            // without this the window would get a new Area on a language
+            // switch and lose its position.
+            .id(egui::Id::unique("help_window"))
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
@@ -2550,6 +2555,15 @@ impl App {
         let mut close = false;
         let mut chosen_lang: Option<&'static str> = None;
         egui::Window::new(self.strings().settings_title)
+            // Stable id: the title follows the UI language ("Pengaturan" /
+            // "Settings") and egui's default id is derived from the title, so
+            // without this every language switch would create a new Area that
+            // egui places below the previous dialog.
+            .id(egui::Id::unique("settings_window"))
+            // Centered in the window and immovable, so the dialog stays put
+            // across language switches and re-opens in the middle instead of
+            // covering the surah panel at the top-left.
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .collapsible(false)
             .resizable(false)
             .open(&mut open)

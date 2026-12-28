@@ -893,6 +893,49 @@ mod tests {
     }
 
     #[test]
+    fn every_field_with_a_placeholder_is_listed_in_template_fields() {
+        let listed: Vec<&str> = template_fields(id())
+            .iter()
+            .map(|(name, _, _)| *name)
+            .collect();
+        for (lang, fields) in [("id", text_fields!(ID)), ("en", text_fields!(EN))] {
+            for (name, value) in fields {
+                if value.contains("{}") {
+                    assert!(
+                        listed.contains(&name),
+                        "{lang}: field `{name}` has a `{{}}` placeholder but is missing \
+                         from template_fields()"
+                    );
+                }
+            }
+        }
+        // Every listed template must really contain a placeholder in both
+        // languages (and must be a known field of `text_fields!`).
+        let id_fields = text_fields!(ID);
+        let en_fields = text_fields!(EN);
+        for name in &listed {
+            let id_value = id_fields
+                .iter()
+                .find(|(field, _)| field == name)
+                .unwrap_or_else(|| panic!("template `{name}` is not in text_fields!"))
+                .1;
+            let en_value = en_fields
+                .iter()
+                .find(|(field, _)| field == name)
+                .unwrap_or_else(|| panic!("template `{name}` is not in text_fields!"))
+                .1;
+            assert!(
+                id_value.contains("{}"),
+                "id: `{name}` is listed in template_fields() but has no placeholder"
+            );
+            assert!(
+                en_value.contains("{}"),
+                "en: `{name}` is listed in template_fields() but has no placeholder"
+            );
+        }
+    }
+
+    #[test]
     fn hotkeys_cover_the_same_keys_in_both_languages() {
         let id_keys: Vec<&str> = id().hotkeys.iter().map(|(keys, _)| *keys).collect();
         let en_keys: Vec<&str> = en().hotkeys.iter().map(|(keys, _)| *keys).collect();
