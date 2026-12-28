@@ -1,184 +1,118 @@
-# Pemutar Al-Quran
+<p align="center">
+  <img src="docs/brand/icon.svg" width="104" height="104" alt="Ikon Memorize Quran">
+</p>
 
-Pemutar video desktop untuk menghafal Al-Quran. Video murottal per surah diputar dari
-folder `Al-Quran/`, lalu penanda (tag) bisa dipasang di detik mana pun sambil menonton —
-di awal ayat maupun di tengah ayat yang panjang. Tag tersimpan otomatis per surah dan
-dipakai untuk lompat ke ayat/bagian atau mengulangnya dengan mulus.
+<h1 align="center">Memorize Quran</h1>
 
-Dibuat dengan Rust (egui/eframe + OpenGL) dan libmpv.
+<p align="center">
+  <b>Pemutar video Al-Quran untuk menghafal — ditulis dari nol dengan Rust di sisi aplikasi (egui + OpenGL) dan libmpv sebagai mesin putar.</b><br>
+  Tandai ayat di detik mana pun sambil menonton, lompat, loop setengah ayat atau rentang antar tag,<br>
+  baca terjemahan Kemenag, dan pilih tema — native, offline, dan cepat. Tanpa Electron, tanpa web view.
+</p>
 
-## Kebutuhan
+<p align="center">
+  <img alt="Rust 1.99+" src="https://img.shields.io/badge/Rust-1.99%2B-b7410e?style=flat-square&logo=rust">
+  <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2f7bf5?style=flat-square&logo=windows">
+  <img alt="UI: egui 0.38" src="https://img.shields.io/badge/UI-egui%200.38-16a34a?style=flat-square">
+  <img alt="Playback: libmpv" src="https://img.shields.io/badge/playback-libmpv-6913d6?style=flat-square">
+  <img alt="Tes: 106 lulus" src="https://img.shields.io/badge/tes-106%20lulus-2ea44f?style=flat-square">
+</p>
 
-- Windows 10/11 x64.
-- Video di folder `Al-Quran/`, satu file per surah, nama diawali nomor surah 3 digit
-  (mis. `001 Surah Al Fatiha ... .mp4`). Surah tanpa file tampil abu-abu.
-- `libmpv-2.dll` (lihat di bawah).
+<p align="center">
+  <a href="#fitur">Fitur</a> ·
+  <a href="#terjemahan">Terjemahan</a> ·
+  <a href="#tema">Tema</a> ·
+  <a href="#cara-pakai">Cara pakai</a> ·
+  <a href="#hotkey">Hotkey</a> ·
+  <a href="#loop">Loop</a> ·
+  <a href="#layar-penuh">Layar penuh</a> ·
+  <a href="#tag--data">Tag &amp; data</a> ·
+  <a href="#menjalankan-dari-sumber">Menjalankan</a> ·
+  <a href="#kredit--lisensi">Kredit</a>
+</p>
 
-## Menyiapkan libmpv-2.dll
+<br>
 
-1. Unduh rilis `shinchiro/mpv-winbuild-cmake` tanggal **20261210**, asset
-   `mpv-dev-x86_64-20261210-git-afd386480c.7z`.
-2. Ekstrak dengan 7-Zip (arsip 7z; `tar` bawaan Windows tidak bisa).
-3. Salin `libmpv-2.dll` ke root proyek (sebelah `Cargo.toml`). File ini tidak masuk git.
-   Saat build, `build.rs` menyalinnya ke folder exe; `scripts/make-dist.ps1` menyalinnya
-   ke `dist/`.
+<p align="center">
+  <img src="docs/images/screenshot.jpg" alt="Memorize Quran memutar surah Al-Fatihah ayat 2: empat tag di seek bar, daftar tag di panel kanan, dan panel terjemahan Kemenag di bawah video" width="100%">
+  <br>
+  <sub>Al-Fatihah ayat 2 — empat tag di seek bar, daftar tag di kanan, terjemahan Kemenag di bawah video.</sub>
+</p>
 
-## Menjalankan dari sumber
+<table>
+  <tr>
+    <td width="25%" valign="top">
+      <h3>🏷️ Tag di detik mana pun</h3>
+      Pasang penanda di awal ayat atau di tengah ayat yang panjang, lengkap dengan catatan opsional. Geser penanda di timeline untuk fine-tuning per milidetik.
+    </td>
+    <td width="25%" valign="top">
+      <h3>🔁 Loop yang paham tag</h3>
+      Ulangi satu segmen (satu ayat penuh atau setengah ayat) atau rentang antar dua tag. Mulus, tanpa jeda, dengan hitungan ∞ / 1× / 3× / 5× / 10×.
+    </td>
+    <td width="25%" valign="top">
+      <h3>📖 Terjemahan Kemenag</h3>
+      Terjemahan Indonesia ayat yang sedang aktif tampil tepat di bawah video. Ayat bercatatan kaki bisa diklik untuk membuka catatannya.
+    </td>
+    <td width="25%" valign="top">
+      <h3>⚡ Native dan cepat</h3>
+      Rust + egui + OpenGL, video lewat libmpv dengan decode hardware. Offline sepenuhnya; semua tag dan pengaturan tersimpan lokal.
+    </td>
+  </tr>
+</table>
 
-Butuh Rust (toolchain MSVC) 1.99+.
+<br>
 
-```
-cargo run
-cargo run -- --data D:\folder\data
-set QURAN_DATA_DIR=D:\folder\data && cargo run
-```
+## Fitur
 
-Folder data root dicari berurutan: argumen `--data <folder>`, env `QURAN_DATA_DIR`,
-folder exe, folder induk exe, folder induk-induk exe (dev: `target/debug` → root proyek),
-lalu folder proyek. Root harus berisi folder `Al-Quran/`.
+- **Video per surah** — daftar 114 surah dengan pencarian, jumlah ayat, dan penanda `• N tag` untuk surah yang sudah punya tag. Surah tanpa file tampil abu-abu.
+- **Tag bebas** — satu tag = nomor ayat + waktu mulai + catatan opsional (maks. 40 karakter). Beberapa tag boleh memakai nomor ayat yang sama (mis. awal dan tengah ayat panjang). Tersimpan otomatis ke `tags/NNN.json` setiap perubahan.
+- **Lompat akurat** — klik baris tag, tombol `Tag <` / `Tag >`, atau `↑`/`↓`. Seek selalu ke waktu yang ditandai (exact), bukan ke keyframe terdekat.
+- **Geser penanda di seek bar** — atur waktu mulai tag dengan menggeser penandanya; tahan `Shift` untuk gerakan halus 0,1×, atau pakai `Alt+←`/`Alt+→` per 50 ms (`Alt+Shift` per 10 ms).
+- **Loop** — `Segmen ini` (mengikuti tag aktif), `Rentang` antar dua tag atau sampai `Akhir video`, jumlah ulangan ∞/1×/3×/5×/10×, hotkey `L`.
+- **Terjemahan** — Kemenag RI (QuranEnc v1.0.1), tertanam per surah di dalam exe.
+- **4 tema** — Gelap, Terang, Hijau (hijau muda), Biru (biru muda); pilihan tersimpan di `settings.json`.
+- **Kontrol lengkap** — play/pause, seek bar dengan penanda tag, kecepatan 0,5×–2×, volume, bisu, layar penuh tanpa bingkai, replay saat video selesai, lanjut dari posisi terakhir.
+- **Tahan banting** — penyimpanan atomik, pemulihan file tag rusak (`.bak`), dan layar error yang jelas bila `libmpv-2.dll` atau folder video tidak ditemukan.
 
-## Build rilis dan paket distribusi
+## Terjemahan
 
-```
-cargo build --release
-```
+Terjemahan Al-Quran berbahasa Indonesia (Kementerian Agama RI) tertanam di dalam aplikasi dan tampil di panel tepat di bawah video, di atas baris tombol putar (`Tag <` / `Tag >`), untuk ayat dari tag yang sedang aktif.
 
-Hasil: `target/release/quran-player.exe` (plus `libmpv-2.dll` yang disalin `build.rs`).
+- Sumber: Kementerian Agama RI melalui QuranEnc, edisi `indonesian_affairs` v1.0.1 ("Indonesian Translation - Ministry of Religious Affairs").
+- Data diambil dari quran-json (<https://quran-json.risanb.com/>, terjemahan `id-affairs`) dan disimpan per surah di `data/terjemahan/NNN.json`: nama file = nomor surah, satu objek bab (`{"id":N,"verses":[...]}`) per file, apa adanya dari sumbernya.
+- Saat build, `build.rs` membuat tabel `CHAPTER_FILES` di folder `OUT_DIR` yang memasangkan nomor surah (diambil dari nama file) dengan isi `data/terjemahan/NNN.json` lewat `include_bytes!`; tabel itu di-`include!` oleh `src/translation.rs`. Build gagal bila ada file yang hilang. Terjemahan ikut masuk ke exe, jadi tidak perlu disalin ke folder data.
+- Setiap surah divalidasi saat dimuat: `id` bab harus sama dengan nomor surah (nama file), id ayat harus berurutan `1..=n`, dan jumlah ayat harus sama dengan tabel surah. Surah yang gagal validasi tidak ditampilkan sama sekali (panel menampilkan petunjuk biasa), sehingga isi file tidak bisa tertukar dengan surah lain.
+- Panel menampilkan `Terjemahan · Ayat N`, teks terjemahan ayat aktif, dan baris kredit `Terjemahan: Kemenag RI · QuranEnc v1.0.1` di kanan judul. Teks terjemahan tidak diubah; ayat panjang bisa digulir di dalam panel.
+- Ayat yang punya catatan kaki ditandai penanda angka di teksnya (mis. `1)`); klik teks terjemahan untuk membuka/menutup `Catatan kaki: …` di bawahnya.
+- Lisensi: QuranEnc mengizinkan penyebaran ulang terjemahan apa adanya selama sumber dan versinya dicantumkan; karena itu teks terjemahan tidak boleh diubah dan baris kredit di panel harus tetap tampil.
 
-Untuk paket distribusi:
+## Tema
 
-```
-powershell -ExecutionPolicy Bypass -File scripts/make-dist.ps1
-```
-
-Skrip menjalankan `cargo build --release`, membuat `dist/`, lalu menyalin
-`quran-player.exe` dan `libmpv-2.dll` ke dalamnya. Letakkan `dist/` di root proyek
-(sebelah `Al-Quran/`) agar `dist/quran-player.exe` menemukan data lewat folder induknya;
-atau jalankan dengan `--data <root>`.
-
-## Struktur repositori
-
-```
-<repo>/
-├─ src/                     kode aplikasi (Rust, egui + libmpv)
-├─ data/terjemahan/         terjemahan Kemenag per surah: NNN.json (nama file = nomor surah)
-├─ tests/                   tes integrasi libmpv
-├─ scripts/make-dist.ps1    pembuat paket dist/
-├─ build.rs                 menyalin libmpv-2.dll + membuat tabel embed terjemahan
-└─ Cargo.toml
-```
-
-## Struktur data
-
-```
-<root>/
-├─ Al-Quran/        video per surah (tidak diubah aplikasi)
-├─ tags/NNN.json    tag + posisi terakhir per surah (dibuat otomatis)
-└─ settings.json    volume, mute, speed, last_surah, theme (dibuat otomatis)
-```
-
-Contoh `tags/002.json`:
-
-```json
-{
-  "version": 1,
-  "surah": 2,
-  "video_file": "002 Surah Al Baqara with Tajweed by Mishary Al Afasy (iRecite).mp4",
-  "last_position": 123.4,
-  "next_id": 4,
-  "tags": [
-    { "id": 1, "ayah": 1, "start": 12.345, "note": null },
-    { "id": 2, "ayah": 2, "start": 64.8, "note": null },
-    { "id": 3, "ayah": 2, "start": 85.1, "note": "tengah" }
-  ]
-}
-```
-
-- `start` dalam detik (dibulatkan 3 desimal); `ayah` hanya label — beberapa tag boleh
-  memakai nomor ayat yang sama (mis. awal dan tengah ayat); `note` opsional, maks. 40
-  karakter.
-- Batas akhir segmen sebuah tag = waktu mulai tag berikutnya; tag terakhir sampai akhir
-  video.
-- `last_position` disimpan saat jeda, ganti surah, dan saat aplikasi ditutup. Saat surah
-  dibuka, video mulai dari `last_position` bila nilainya ≥ 1 detik dan < durasi − 1;
-  selain itu (termasuk posisi di detik terakhir atau melebihi durasi video) mulai dari 0.
-- File tag yang rusak tidak membuat aplikasi crash: panel tag menampilkan peringatan dan
-  daftar mulai kosong; saat penyimpanan pertama berhasil, file lama dicadangkan ke
-  `NNN.json.bak` lalu ditimpa, dan peringatan hilang.
-
-Contoh `settings.json`:
-
-```json
-{
-  "volume": 100.0,
-  "mute": false,
-  "speed": 1.0,
-  "last_surah": 1,
-  "theme": "dark"
-}
-```
-
-Saat aplikasi dibuka, surah terakhir (`last_surah`) dimuat dalam keadaan jeda di
-`last_position`-nya.
-
-### Tema
-
-Pilihan tema ada di daftar `Tema` pada baris kontrol (di bawah seek bar, setelah tombol
-`?`). Tema langsung berganti saat dipilih dan tersimpan di `settings.json` lewat field
-`theme`:
+Pilihan tema ada di daftar `Tema` pada baris kontrol (di bawah seek bar, setelah tombol `?`). Tema langsung berganti saat dipilih dan tersimpan di `settings.json` lewat field `theme`:
 
 - **Gelap** (`"dark"`, bawaan) — tampilan gelap standar.
 - **Terang** (`"light"`) — tampilan terang standar.
 - **Hijau** (`"green"`) — tampilan terang bernuansa hijau muda.
 - **Biru** (`"blue"`) — tampilan terang bernuansa biru muda.
 
-File `settings.json` lama yang belum punya `"theme"` tetap dimuat dan memakai tema
-Gelap.
+File `settings.json` lama yang belum punya `"theme"` tetap dimuat dan memakai tema Gelap.
 
-### Terjemahan
-
-Terjemahan Al-Quran berbahasa Indonesia (Kementerian Agama RI) tertanam di dalam
-aplikasi dan tampil di panel tepat di bawah video, di atas baris tombol putar (`Tag <` /
-`Tag >`), untuk ayat dari tag yang sedang aktif.
-
-- Sumber: Kementerian Agama RI melalui QuranEnc, edisi `indonesian_affairs` v1.0.1
-  ("Indonesian Translation - Ministry of Religious Affairs").
-- Data diambil dari quran-json (<https://quran-json.risanb.com/>, terjemahan `id-affairs`)
-  dan disimpan per surah di `data/terjemahan/NNN.json`: nama file = nomor surah, satu
-  objek bab (`{"id":N,"verses":[...]}`) per file, apa adanya dari sumbernya.
-- Saat build, `build.rs` membuat tabel `CHAPTER_FILES` di folder `OUT_DIR` yang
-  memasangkan nomor surah (diambil dari nama file) dengan isi `data/terjemahan/NNN.json`
-  lewat `include_bytes!`; tabel itu di-`include!` oleh `src/translation.rs`. Build gagal
-  bila ada file yang hilang. Terjemahan ikut masuk ke exe, jadi tidak perlu disalin ke
-  folder data.
-- Setiap surah divalidasi saat dimuat: `id` bab harus sama dengan nomor surah (nama file),
-  id ayat harus berurutan `1..=n`, dan jumlah ayat harus sama dengan tabel surah. Surah
-  yang gagal validasi tidak ditampilkan sama sekali (panel menampilkan petunjuk biasa),
-  sehingga isi file tidak bisa tertukar dengan surah lain.
-- Panel menampilkan `Terjemahan · Ayat N`, teks terjemahan ayat aktif, dan baris kredit
-  `Terjemahan: Kemenag RI · QuranEnc v1.0.1` di kanan judul. Teks terjemahan tidak
-  diubah; ayat panjang bisa digulir di dalam panel.
-- Ayat yang punya catatan kaki ditandai penanda angka di teksnya (mis. `1)`); klik teks
-  terjemahan untuk membuka/menutup `Catatan kaki: …` di bawahnya.
-- Lisensi: QuranEnc mengizinkan penyebaran ulang terjemahan apa adanya selama sumber dan
-  versinya dicantumkan; karena itu teks terjemahan tidak boleh diubah dan baris kredit di
-  panel harus tetap tampil.
+<p align="center">
+  <img src="docs/images/theme-dark.jpg" width="49%" alt="Tema Gelap">
+  <img src="docs/images/theme-light.jpg" width="49%" alt="Tema Terang">
+  <br>
+  <img src="docs/images/theme-green.jpg" width="49%" alt="Tema Hijau">
+  <img src="docs/images/theme-blue.jpg" width="49%" alt="Tema Biru">
+</p>
 
 ## Cara pakai
 
-- Klik surah di panel kiri untuk membuka dan memutar (mulai dari `last_position`). Surah
-  yang punya tag menampilkan penanda `• N tag`.
-- Tekan `T` saat awal ayat dimulai; tekan `Shift+T` untuk menandai bagian lain di ayat
-  yang sama (mis. tengah ayat). Tag langsung tersimpan.
+- Klik surah di panel kiri untuk membuka dan memutar (mulai dari `last_position`). Surah yang punya tag menampilkan penanda `• N tag`.
+- Tekan `T` saat awal ayat dimulai; tekan `Shift+T` untuk menandai bagian lain di ayat yang sama (mis. tengah ayat). Tag langsung tersimpan.
 - Klik baris tag, tombol `Tag <`/`Tag >`, atau `↑`/`↓` untuk lompat.
-- Penanda tag di seek bar bisa diklik-lalu-digeser ke kiri/kanan untuk mengatur waktu
-  mulainya (tahan `Shift` saat menggeser untuk gerakan halus 0,1×). Klik penanda tanpa
-  menggeser = lompat ke tag itu sekaligus memilihnya. Tag terpilih juga bisa digeser
-  dengan `Alt+←`/`Alt+→` per 50 ms (`Alt+Shift+←`/`Alt+Shift+→` per 10 ms). Perubahan
-  langsung disimpan; loop yang aktif ikut menyesuaikan.
-- Tombol `Edit` / `Hapus` di baris tag untuk mengubah catatan, nomor ayat, waktu mulai,
-  atau menghapus tag (dengan konfirmasi).
-- Ketik di kolom teks (cari, catatan, form) tidak memicu hotkey.
+- Penanda tag di seek bar bisa diklik-lalu-digeser ke kiri/kanan untuk mengatur waktu mulainya (tahan `Shift` saat menggeser untuk gerakan halus 0,1×). Klik penanda tanpa menggeser = lompat ke tag itu sekaligus memilihnya. Tag terpilih juga bisa digeser dengan `Alt+←`/`Alt+→` per 50 ms (`Alt+Shift+←`/`Alt+Shift+→` per 10 ms). Perubahan langsung disimpan; loop yang aktif ikut menyesuaikan.
+- Tombol `Edit` / `Hapus` di baris tag untuk mengubah catatan, nomor ayat, waktu mulai, atau menghapus tag (dengan konfirmasi).
+- Tombol `?` di baris kontrol membuka daftar hotkey; mengetik di kolom teks (cari, catatan, form) tidak memicu hotkey.
 
 ### Hotkey
 
@@ -206,25 +140,114 @@ aplikasi dan tampil di panel tepat di bawah video, di atas baris tombol putar (`
 Panel `Loop:` di bawah kontrol:
 
 - **Mati** — loop nonaktif.
-- **Segmen ini** — mengulang dari tag aktif sampai tag berikutnya (atau akhir video).
-  Saat lompat ke tag lain, loop mengikuti tag itu. Hotkey `L` menyalakan/mematikan mode
-  ini.
-- **Rentang** — mengulang dari tag `dari` sampai sebelum tag `sampai`, atau sampai
-  `Akhir video` (mis. satu ayat penuh, beberapa ayat, setengah ayat, atau antar dua tag).
-  Seek/lompat ke luar rentang mematikan loop.
-- Pilihan ulangan `∞`, `1×`, `3×`, `5×`, `10×`: **`N×` berarti bagian itu diputar penuh
-  N kali, lalu putaran lanjut normal melewati batas akhir**; mode loop otomatis kembali
-  ke `Mati` dengan pesan `Loop selesai (N×)`, mis. `Loop selesai (3×)`. Indikator di
-  dekat timeline memakai bentuk yang sama, mis. `Loop: #2 -> #3 3×`.
+- **Segmen ini** — mengulang dari tag aktif sampai tag berikutnya (atau akhir video). Saat lompat ke tag lain, loop mengikuti tag itu. Hotkey `L` menyalakan/mematikan mode ini.
+- **Rentang** — mengulang dari tag `dari` sampai sebelum tag `sampai`, atau sampai `Akhir video` (mis. satu ayat penuh, beberapa ayat, setengah ayat, atau antar dua tag). Seek/lompat ke luar rentang mematikan loop.
+- Pilihan ulangan `∞`, `1×`, `3×`, `5×`, `10×`: **`N×` berarti bagian itu diputar penuh N kali, lalu putaran lanjut normal melewati batas akhir**; mode loop otomatis kembali ke `Mati` dengan pesan `Loop selesai (N×)`, mis. `Loop selesai (3×)`. Indikator di dekat timeline memakai bentuk yang sama, mis. `Loop: #2 -> #3 3×`.
 
 ### Layar penuh
 
-`F`, `F11`, atau tombol `Layar penuh` membuat jendela tanpa bingkai selebar monitor
-utama (menutupi taskbar) dan menyembunyikan panel kiri/kanan; `Esc` mengembalikan
-bingkai, posisi, ukuran, dan panel seperti sebelumnya. Ini emulasi borderless
-(`Decorations(false)` + `AlwaysOnTop` + ukuran monitor), bukan mode fullscreen OS,
-karena `ViewportCommand::Fullscreen` pada eframe/winit 0.38.1 berhenti menampilkan
-frame di mesin target. Pada susunan banyak monitor, layar penuh mengisi monitor utama.
+`F`, `F11`, atau tombol `Layar penuh` membuat jendela tanpa bingkai selebar monitor utama (menutupi taskbar) dan menyembunyikan panel kiri/kanan; `Esc` mengembalikan bingkai, posisi, ukuran, dan panel seperti sebelumnya. Ini emulasi borderless (`Decorations(false)` + `AlwaysOnTop` + ukuran monitor), bukan mode fullscreen OS, karena `ViewportCommand::Fullscreen` pada eframe/winit 0.38.1 berhenti menampilkan frame di mesin target. Pada susunan banyak monitor, layar penuh mengisi monitor utama.
+
+## Tag & data
+
+Struktur data di folder data root:
+
+```
+<root>/
+├─ Al-Quran/        video per surah (tidak diubah aplikasi)
+├─ tags/NNN.json    tag + posisi terakhir per surah (dibuat otomatis)
+└─ settings.json    volume, mute, speed, last_surah, theme (dibuat otomatis)
+```
+
+Contoh `tags/002.json`:
+
+```json
+{
+  "version": 1,
+  "surah": 2,
+  "video_file": "002 Surah Al Baqara with Tajweed by Mishary Al Afasy (iRecite).mp4",
+  "last_position": 123.4,
+  "next_id": 4,
+  "tags": [
+    { "id": 1, "ayah": 1, "start": 12.345, "note": null },
+    { "id": 2, "ayah": 2, "start": 64.8, "note": null },
+    { "id": 3, "ayah": 2, "start": 85.1, "note": "tengah" }
+  ]
+}
+```
+
+- `start` dalam detik (dibulatkan 3 desimal); `ayah` hanya label — beberapa tag boleh memakai nomor ayat yang sama (mis. awal dan tengah ayat); `note` opsional, maks. 40 karakter.
+- Batas akhir segmen sebuah tag = waktu mulai tag berikutnya; tag terakhir sampai akhir video.
+- `last_position` disimpan saat jeda, ganti surah, dan saat aplikasi ditutup. Saat surah dibuka, video mulai dari `last_position` bila nilainya ≥ 1 detik dan < durasi − 1; selain itu (termasuk posisi di detik terakhir atau melebihi durasi video) mulai dari 0.
+- File tag yang rusak tidak membuat aplikasi crash: panel tag menampilkan peringatan dan daftar mulai kosong; saat penyimpanan pertama berhasil, file lama dicadangkan ke `NNN.json.bak` lalu ditimpa, dan peringatan hilang.
+
+Contoh `settings.json`:
+
+```json
+{
+  "volume": 100.0,
+  "mute": false,
+  "speed": 1.0,
+  "last_surah": 1,
+  "theme": "dark"
+}
+```
+
+Saat aplikasi dibuka, surah terakhir (`last_surah`) dimuat dalam keadaan jeda di `last_position`-nya.
+
+## Menjalankan dari sumber
+
+### Kebutuhan
+
+- Windows 10/11 x64.
+- Rust (toolchain MSVC) 1.99+.
+- Video di folder `Al-Quran/`, satu file per surah, nama diawali nomor surah 3 digit (mis. `001 Surah Al Fatiha ... .mp4`). Video tidak disertakan di repo ini.
+- `libmpv-2.dll` (lihat di bawah; juga tidak disertakan di repo).
+
+### Menyiapkan libmpv-2.dll
+
+1. Unduh rilis `shinchiro/mpv-winbuild-cmake` tanggal **20261210**, asset `mpv-dev-x86_64-20261210-git-afd386480c.7z`.
+2. Ekstrak dengan 7-Zip (arsip 7z; `tar` bawaan Windows tidak bisa).
+3. Salin `libmpv-2.dll` ke root proyek (sebelah `Cargo.toml`). File ini tidak masuk git. Saat build, `build.rs` menyalinnya ke folder exe; `scripts/make-dist.ps1` menyalinnya ke `dist/`.
+
+### Menjalankan
+
+```
+cargo run
+cargo run -- --data D:\folder\data
+set QURAN_DATA_DIR=D:\folder\data && cargo run
+```
+
+Folder data root dicari berurutan: argumen `--data <folder>`, env `QURAN_DATA_DIR`, folder exe, folder induk exe, folder induk-induk exe (dev: `target/debug` → root proyek), lalu folder proyek. Root harus berisi folder `Al-Quran/`.
+
+### Build rilis dan paket distribusi
+
+```
+cargo build --release
+```
+
+Hasil: `target/release/quran-player.exe` (plus `libmpv-2.dll` yang disalin `build.rs`).
+
+Untuk paket distribusi:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\make-dist.ps1
+```
+
+Skrip menjalankan `cargo build --release`, membuat `dist/`, lalu menyalin `quran-player.exe` dan `libmpv-2.dll` ke dalamnya. Letakkan `dist/` di root proyek (sebelah `Al-Quran/`) agar `dist/quran-player.exe` menemukan data lewat folder induknya; atau jalankan dengan `--data <root>`.
+
+## Struktur repositori
+
+```
+<repo>/
+├─ src/                     kode aplikasi (Rust, egui + libmpv)
+├─ data/terjemahan/         terjemahan Kemenag per surah: NNN.json (nama file = nomor surah)
+├─ tests/                   tes integrasi libmpv
+├─ scripts/make-dist.ps1    pembuat paket dist/
+├─ docs/                    desain, rencana, ikon, gambar README
+├─ build.rs                 menyalin libmpv-2.dll + membuat tabel embed terjemahan
+└─ Cargo.toml
+```
 
 ## Tes
 
@@ -232,5 +255,11 @@ frame di mesin target. Pada susunan banyak monitor, layar penuh mengisi monitor 
 cargo test
 ```
 
-Unit test untuk tags, surahs, paths, settings, theme, looping, timefmt, translation, dan
-tes integrasi libmpv (butuh `libmpv-2.dll` dan video 001 di `Al-Quran/`).
+106 tes otomatis: 98 unit test (tags, surahs, paths, settings, theme, looping, timefmt, translation, render, player, app) dan 8 tes integrasi libmpv (butuh `libmpv-2.dll` dan video 001 di `Al-Quran/`).
+
+## Kredit & lisensi
+
+- **Terjemahan**: Kementerian Agama RI melalui QuranEnc, edisi `indonesian_affairs` v1.0.1; data diambil dari quran-json (<https://quran-json.risanb.com/>). Disebarkan ulang apa adanya sesuai ketentuan QuranEnc (tanpa mengubah teks, dengan kredit dan versi).
+- **Mesin putar**: [mpv/libmpv](https://mpv.io/). `libmpv-2.dll` tidak disertakan di repo; unduh sendiri sesuai bagian di atas.
+- **UI & render**: [egui/eframe](https://github.com/emilk/egui) (MIT/Apache-2.0) dan [glow](https://github.com/grovesNL/glow).
+- **Video murottal**: tidak disertakan di repo; letakkan file milikmu sendiri di `Al-Quran/`.
