@@ -148,6 +148,12 @@ Dialog **Pengaturan** juga berisi pilihan bahasa antarmuka: **Indonesia** (bawaa
 
 Yang tidak ikut diterjemahkan: nama surah, isi terjemahan beserta baris kreditnya, nama asli bahasa di daftar pilihan (`Indonesia`, `English`), dan merek `Pemutar Al-Quran` (judul jendela serta layar error/petunjuk).
 
+<p align="center">
+  <img src="docs/images/ui-english.jpg" width="88%" alt="Antarmuka bahasa Inggris dengan dialog Settings: Interface language English dan Theme Dark; panel terjemahan di bawah tetap memakai bahasa terjemahan yang dipilih (Indonesia)">
+  <br>
+  <sub>Antarmuka bahasa Inggris dengan dialog <b>Settings</b> — bahasa terjemahan di panel bawah tetap terpisah (di sini masih Indonesia).</sub>
+</p>
+
 Menambah bahasa antarmuka baru cukup dengan satu `const Strings` baru di `src/i18n.rs` (kompilator memastikan semua field teks terisi) lalu satu entri di `LANGUAGES` (`code`, nama asli, `&Strings`); entri pertama adalah bahasa bawaan. Semua teks UI diambil dari `Strings` bahasa aktif, jadi tidak ada teks UI yang perlu diubah di tempat lain.
 
 ## Cara pakai
