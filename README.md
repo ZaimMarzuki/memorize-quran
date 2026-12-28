@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/brand/icon.svg" width="104" height="104" alt="Ikon Memorize Quran">
+  <img src="docs/brand/icon.png" width="128" height="128" alt="Logo Memorize Quran: mushaf terbuka dengan tombol play dan panah loop">
 </p>
 
 <h1 align="center">Memorize Quran</h1>
