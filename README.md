@@ -39,6 +39,11 @@
   <sub>Al-Fatihah ayat 2 — empat tag di seek bar, daftar tag di kanan, terjemahan di bawah video.</sub>
 </p>
 
+> [!NOTE]
+> **Bring Your Own Videos.** Repo ini tidak menyertakan file video maupun `libmpv-2.dll`.
+> Pakai koleksi murottalmu sendiri: taruh video di folder `Al-Quran/` di sebelah `.exe`
+> (lihat [Bring Your Own Videos](#bring-your-own-videos)).
+
 <table>
   <tr>
     <td width="25%" valign="top">
@@ -230,9 +235,36 @@ Saat aplikasi dibuka, surah terakhir (`last_surah`) dimuat dalam keadaan jeda di
 ### Kebutuhan
 
 - Windows 10/11 x64.
-- Rust (toolchain MSVC) 1.99+.
-- Video di folder `Al-Quran/`, satu file per surah, nama diawali nomor surah 3 digit (mis. `001 Surah Al Fatiha ... .mp4`). Video tidak disertakan di repo ini.
+- Rust (toolchain MSVC) 1.99+ (hanya bila ingin build dari sumber).
+- Video murottal milikmu sendiri di folder `Al-Quran/` — **tidak disertakan di repo**, lihat [Bring Your Own Videos](#bring-your-own-videos).
 - `libmpv-2.dll` (lihat di bawah; juga tidak disertakan di repo).
+
+### Bring Your Own Videos
+
+Repo ini hanya berisi kode aplikasi dan terjemahan; **file video tidak ikut**. Pakai video
+murottal pilihanmu sendiri: siapkan satu folder, taruh `quran-player.exe`, `libmpv-2.dll`,
+dan folder `Al-Quran/` berisi video di dalamnya:
+
+```
+D:\Quran\
+├─ quran-player.exe        ← dari dist\ (atau hasil cargo build --release)
+├─ libmpv-2.dll            ← disalin ke sini juga
+├─ Al-Quran\               ← taruh videomu di sini (tidak diubah aplikasi)
+│  ├─ 001 Surah Al Fatiha ... .mp4
+│  ├─ 002 Surah Al Baqara ... .mp4
+│  └─ …
+└─ tags\ , settings.json   ← dibuat otomatis di folder ini
+```
+
+- **Penamaan file**: diawali 3 digit nomor surah (001–114), diikuti nama apa saja, ekstensi
+  `.mp4` — mis. `001 Surah Al Fatiha with Tajweed by Mishary Al Afasy (iRecite).mp4`.
+  File lain di folder diabaikan; surah yang filenya tidak ada tampil abu-abu di daftar surah.
+- **Format**: MP4 (H.264 + AAC). File tidak diubah aplikasi.
+- **Pencarian folder data**: `quran-player.exe` mencari folder `Al-Quran/` di folder
+  dirinya sendiri, lalu folder induknya, lalu folder induk-induknya; yang pertama
+  ditemukan menjadi data root (tempat `tags/` dan `settings.json` dibuat). Bisa juga
+  ditentukan manual lewat `--data <folder>` atau env `QURAN_DATA_DIR`.
+- Semua isi `Al-Quran/` diabaikan git; hanya `Al-Quran/README.md` yang dilacak.
 
 ### Menyiapkan libmpv-2.dll
 
@@ -272,6 +304,7 @@ Skrip menjalankan `cargo build --release`, membuat `dist/`, lalu menyalin `quran
 <repo>/
 ├─ src/                     kode aplikasi (Rust, egui + libmpv)
 ├─ data/terjemahan/         languages.json + <kode>/NNN.json (terjemahan per bahasa & surah)
+├─ Al-Quran/README.md       petunjuk Bring Your Own Videos (isinya tidak dilacak git)
 ├─ tests/                   tes integrasi libmpv
 ├─ scripts/make-dist.ps1    pembuat paket dist/
 ├─ docs/                    desain, rencana, ikon, gambar README

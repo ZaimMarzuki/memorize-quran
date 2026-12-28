@@ -4,6 +4,7 @@
 /libmpv-2.dll
 /third_party
 /dist
-/Al-Quran
+/Al-Quran/*
+!/Al-Quran/README.md
 /.worktrees
 /.superpowers
