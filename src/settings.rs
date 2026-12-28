@@ -17,6 +17,16 @@ pub struct Settings {
     /// load as the default (`Dark`), keeping the previous look.
     #[serde(default)]
     pub theme: ThemeChoice,
+    /// Translation language code (one of `data/terjemahan/languages.json`).
+    /// Older `settings.json` files without this field load as `"id"`
+    /// (Indonesia). An unknown code falls back to the default language when
+    /// the app starts.
+    #[serde(default = "default_translation_lang")]
+    pub translation_lang: String,
+}
+
+fn default_translation_lang() -> String {
+    "id".to_string()
 }
 
 impl Default for Settings {
@@ -27,6 +37,7 @@ impl Default for Settings {
             speed: 1.0,
             last_surah: None,
             theme: ThemeChoice::Dark,
+            translation_lang: "id".into(),
         }
     }
 }
@@ -83,15 +94,17 @@ mod tests {
                 speed: 1.0,
                 last_surah: None,
                 theme: ThemeChoice::Dark,
+                translation_lang: "id".into(),
             }
         );
     }
 
     #[test]
-    fn legacy_json_without_theme_loads_as_dark() {
+    fn legacy_json_without_theme_or_translation_lang_loads_defaults() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        // The format written before themes existed: no `theme` key at all.
+        // The format written before themes and translation languages existed:
+        // no `theme` or `translation_lang` key at all.
         fs::write(
             &path,
             r#"{"volume":100.0,"mute":false,"speed":1.0,"last_surah":null}"#,
@@ -101,6 +114,7 @@ mod tests {
         let loaded = load(&path);
 
         assert_eq!(loaded.theme, ThemeChoice::Dark);
+        assert_eq!(loaded.translation_lang, "id");
         assert_eq!(loaded, Settings::default());
     }
 
@@ -114,6 +128,7 @@ mod tests {
             speed: 1.25,
             last_surah: Some(2),
             theme: ThemeChoice::Blue,
+            translation_lang: "en".into(),
         };
 
         save(&path, &settings).unwrap();
@@ -121,8 +136,10 @@ mod tests {
         assert_eq!(load(&path), settings);
         assert_eq!(load(&path).last_surah, Some(2));
         assert_eq!(load(&path).theme, ThemeChoice::Blue);
+        assert_eq!(load(&path).translation_lang, "en");
         let raw = fs::read_to_string(&path).unwrap();
         assert!(raw.contains("\"theme\": \"blue\""), "raw: {raw}");
+        assert!(raw.contains("\"translation_lang\": \"en\""), "raw: {raw}");
         assert!(!dir.path().join("settings.json.tmp").exists());
 
         // Parent folders are created and an existing file is replaced.

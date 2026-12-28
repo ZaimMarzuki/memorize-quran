@@ -7,7 +7,7 @@
 <p align="center">
   <b>Pemutar video Al-Quran untuk menghafal — ditulis dari nol dengan Rust di sisi aplikasi (egui + OpenGL) dan libmpv sebagai mesin putar.</b><br>
   Tandai ayat di detik mana pun sambil menonton, lompat, loop setengah ayat atau rentang antar tag,<br>
-  baca terjemahan Kemenag, dan pilih tema — native, offline, dan cepat. Tanpa Electron, tanpa web view.
+  baca terjemahan Indonesia dan Inggris, dan pilih tema — native, offline, dan cepat. Tanpa Electron, tanpa web view.
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
   <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2f7bf5?style=flat-square&logo=windows">
   <img alt="UI: egui 0.38" src="https://img.shields.io/badge/UI-egui%200.38-16a34a?style=flat-square">
   <img alt="Playback: libmpv" src="https://img.shields.io/badge/playback-libmpv-6913d6?style=flat-square">
-  <img alt="Tes: 106 lulus" src="https://img.shields.io/badge/tes-106%20lulus-2ea44f?style=flat-square">
+  <img alt="Tes: 107 lulus" src="https://img.shields.io/badge/tes-107%20lulus-2ea44f?style=flat-square">
 </p>
 
 <p align="center">
@@ -34,9 +34,9 @@
 <br>
 
 <p align="center">
-  <img src="docs/images/screenshot.jpg" alt="Memorize Quran memutar surah Al-Fatihah ayat 2: empat tag di seek bar, daftar tag di panel kanan, dan panel terjemahan Kemenag di bawah video" width="100%">
+  <img src="docs/images/screenshot.jpg" alt="Memorize Quran memutar surah Al-Fatihah ayat 2: empat tag di seek bar, daftar tag di panel kanan, dan panel terjemahan di bawah video" width="100%">
   <br>
-  <sub>Al-Fatihah ayat 2 — empat tag di seek bar, daftar tag di kanan, terjemahan Kemenag di bawah video.</sub>
+  <sub>Al-Fatihah ayat 2 — empat tag di seek bar, daftar tag di kanan, terjemahan di bawah video.</sub>
 </p>
 
 <table>
@@ -50,8 +50,8 @@
       Ulangi satu segmen (satu ayat penuh atau setengah ayat) atau rentang antar dua tag. Mulus, tanpa jeda, dengan hitungan ∞ / 1× / 3× / 5× / 10×.
     </td>
     <td width="25%" valign="top">
-      <h3>📖 Terjemahan Kemenag</h3>
-      Terjemahan Indonesia ayat yang sedang aktif tampil tepat di bawah video. Ayat bercatatan kaki bisa diklik untuk membuka catatannya.
+      <h3>📖 Terjemahan Indonesia &amp; Inggris</h3>
+      Terjemahan ayat yang sedang aktif tampil tepat di bawah video — pilih bahasa Indonesia atau Inggris lewat daftar di panel. Ayat bercatatan kaki bisa diklik untuk membuka catatannya.
     </td>
     <td width="25%" valign="top">
       <h3>⚡ Native dan cepat</h3>
@@ -69,22 +69,51 @@
 - **Lompat akurat** — klik baris tag, tombol `Tag <` / `Tag >`, atau `↑`/`↓`. Seek selalu ke waktu yang ditandai (exact), bukan ke keyframe terdekat.
 - **Geser penanda di seek bar** — atur waktu mulai tag dengan menggeser penandanya; tahan `Shift` untuk gerakan halus 0,1×, atau pakai `Alt+←`/`Alt+→` per 50 ms (`Alt+Shift` per 10 ms).
 - **Loop** — `Segmen ini` (mengikuti tag aktif), `Rentang` antar dua tag atau sampai `Akhir video`, jumlah ulangan ∞/1×/3×/5×/10×, hotkey `L`.
-- **Terjemahan** — Kemenag RI (QuranEnc v1.0.1), tertanam per surah di dalam exe.
+- **Terjemahan** — Indonesia (Kemenag RI, QuranEnc v1.0.1) dan Inggris (Noor International Center, QuranEnc v1.1.2); pilih bahasa lewat daftar di panel, pilihan tersimpan di `settings.json`. Tertanam per surah di dalam exe.
 - **4 tema** — Gelap, Terang, Hijau (hijau muda), Biru (biru muda); pilihan tersimpan di `settings.json`.
 - **Kontrol lengkap** — play/pause, seek bar dengan penanda tag, kecepatan 0,5×–2×, volume, bisu, layar penuh tanpa bingkai, replay saat video selesai, lanjut dari posisi terakhir.
 - **Tahan banting** — penyimpanan atomik, pemulihan file tag rusak (`.bak`), dan layar error yang jelas bila `libmpv-2.dll` atau folder video tidak ditemukan.
 
 ## Terjemahan
 
-Terjemahan Al-Quran berbahasa Indonesia (Kementerian Agama RI) tertanam di dalam aplikasi dan tampil di panel tepat di bawah video, di atas baris tombol putar (`Tag <` / `Tag >`), untuk ayat dari tag yang sedang aktif.
+Terjemahan Al-Quran berbahasa **Indonesia** dan **English** tertanam di dalam aplikasi dan tampil di panel tepat di bawah video, di atas baris tombol putar (`Tag <` / `Tag >`), untuk ayat dari tag yang sedang aktif.
 
-- Sumber: Kementerian Agama RI melalui QuranEnc, edisi `indonesian_affairs` v1.0.1 ("Indonesian Translation - Ministry of Religious Affairs").
-- Data diambil dari quran-json (<https://quran-json.risanb.com/>, terjemahan `id-affairs`) dan disimpan per surah di `data/terjemahan/NNN.json`: nama file = nomor surah, satu objek bab (`{"id":N,"verses":[...]}`) per file, apa adanya dari sumbernya.
-- Saat build, `build.rs` membuat tabel `CHAPTER_FILES` di folder `OUT_DIR` yang memasangkan nomor surah (diambil dari nama file) dengan isi `data/terjemahan/NNN.json` lewat `include_bytes!`; tabel itu di-`include!` oleh `src/translation.rs`. Build gagal bila ada file yang hilang. Terjemahan ikut masuk ke exe, jadi tidak perlu disalin ke folder data.
-- Setiap surah divalidasi saat dimuat: `id` bab harus sama dengan nomor surah (nama file), id ayat harus berurutan `1..=n`, dan jumlah ayat harus sama dengan tabel surah. Surah yang gagal validasi tidak ditampilkan sama sekali (panel menampilkan petunjuk biasa), sehingga isi file tidak bisa tertukar dengan surah lain.
-- Panel menampilkan `Terjemahan · Ayat N`, teks terjemahan ayat aktif, dan baris kredit `Terjemahan: Kemenag RI · QuranEnc v1.0.1` di kanan judul. Teks terjemahan tidak diubah; ayat panjang bisa digulir di dalam panel.
-- Ayat yang punya catatan kaki ditandai penanda angka di teksnya (mis. `1)`); klik teks terjemahan untuk membuka/menutup `Catatan kaki: …` di bawahnya.
+- **Indonesia** — Kementerian Agama RI melalui QuranEnc, edisi `indonesian_affairs` v1.0.1 ("Indonesian Translation - Ministry of Religious Affairs"); data diambil dari quran-json (<https://quran-json.risanb.com/>, terjemahan `id-affairs`). Baris kredit: `Terjemahan: Kemenag RI · QuranEnc v1.0.1`.
+- **English** — Noor International Center melalui QuranEnc, edisi `english_saheeh` v1.1.2 ("English Translation - Noor International Center"). Teks ditampilkan apa adanya dari sumbernya, termasuk nomor ayat di awal (`(n)`) dan penanda catatan kaki seperti `[2]`. Baris kredit: `Translation: Noor International Center · QuranEnc v1.1.2`.
+
+Pilihan bahasa ada di daftar (`ComboBox`) di ujung kanan baris judul panel, dengan baris kredit bahasa yang aktif di sebelah kirinya. Pilihan langsung berlaku dan tersimpan di `settings.json` lewat field `translation_lang` (mis. `"id"` atau `"en"`), jadi bahasa yang terakhir dipilih menjadi bawaan saat aplikasi dibuka lagi. Bila `translation_lang` berisi kode yang tidak dikenal, aplikasi memakai bahasa pertama di `languages.json` dan membetulkan nilai tersimpannya.
+
+### Format data
+
+- `data/terjemahan/languages.json` — daftar bahasa yang tersedia, berurutan sesuai urutan di daftar pilihan; entri pertama adalah bahasa bawaan. Tiap entri berisi `code`, `label`, dan `attribution`:
+
+```json
+[
+  {
+    "code": "id",
+    "label": "Indonesia",
+    "attribution": "Terjemahan: Kemenag RI · QuranEnc v1.0.1"
+  },
+  {
+    "code": "en",
+    "label": "English",
+    "attribution": "Translation: Noor International Center · QuranEnc v1.1.2"
+  }
+]
+```
+
+- `data/terjemahan/<kode>/NNN.json` — satu file per surah per bahasa: nama file = nomor surah, satu objek bab (`{"id":N,"verses":[...]}`) per file, apa adanya dari sumbernya.
+- Saat build, `build.rs` membaca `languages.json` lalu membuat tabel `EMBEDDED_LANGUAGES` di folder `OUT_DIR` yang memasangkan tiap bahasa (kode, label, attribution) dengan nomor surah (diambil dari nama file) dan isi `data/terjemahan/<kode>/NNN.json` lewat `include_bytes!`; tabel itu di-`include!` oleh `src/translation.rs`. Terjemahan ikut masuk ke exe, jadi tidak perlu disalin ke folder data.
+- Setiap surah divalidasi saat dimuat untuk setiap bahasa: `id` bab harus sama dengan nomor surah (nama file), id ayat harus berurutan `1..=n`, dan jumlah ayat harus sama dengan tabel surah. Surah yang gagal validasi tidak ditampilkan sama sekali untuk bahasa itu saja (panel menampilkan petunjuk biasa), sehingga isi file tidak bisa tertukar dengan surah atau bahasa lain.
+- Panel menampilkan `Terjemahan · Ayat N`, teks terjemahan ayat aktif dalam bahasa terpilih, daftar pilihan bahasa, dan baris kredit bahasa itu di baris judul. Teks terjemahan tidak diubah; ayat panjang bisa digulir di dalam panel.
+- Ayat yang punya catatan kaki ditandai penanda angka di teksnya (mis. `1)`); klik teks terjemahan untuk membuka/menutup `Catatan kaki: …` di bawahnya. Mengganti bahasa menutup catatan kaki yang sedang terbuka.
 - Lisensi: QuranEnc mengizinkan penyebaran ulang terjemahan apa adanya selama sumber dan versinya dicantumkan; karena itu teks terjemahan tidak boleh diubah dan baris kredit di panel harus tetap tampil.
+
+### Menambah bahasa
+
+1. Buat folder `data/terjemahan/<kode>/` lalu isi `001.json` … `114.json` (satu objek bab per surah, format sama seperti di atas).
+2. Tambahkan entri `{"code": "<kode>", "label": "<nama bahasa>", "attribution": "<baris kredit>"}` ke `data/terjemahan/languages.json`. Urutan entri = urutan di daftar pilihan; entri pertama = bahasa bawaan.
+3. Build ulang. Build gagal dengan pesan yang jelas bila `languages.json` kosong atau tidak valid, ada `code` ganda, atau ada file surah yang hilang; validasi per surah tetap berlaku untuk bahasa baru.
 
 ## Tema
 
@@ -156,7 +185,7 @@ Struktur data di folder data root:
 <root>/
 ├─ Al-Quran/        video per surah (tidak diubah aplikasi)
 ├─ tags/NNN.json    tag + posisi terakhir per surah (dibuat otomatis)
-└─ settings.json    volume, mute, speed, last_surah, theme (dibuat otomatis)
+└─ settings.json    volume, mute, speed, last_surah, theme, translation_lang (dibuat otomatis)
 ```
 
 Contoh `tags/002.json`:
@@ -189,7 +218,8 @@ Contoh `settings.json`:
   "mute": false,
   "speed": 1.0,
   "last_surah": 1,
-  "theme": "dark"
+  "theme": "dark",
+  "translation_lang": "id"
 }
 ```
 
@@ -241,7 +271,7 @@ Skrip menjalankan `cargo build --release`, membuat `dist/`, lalu menyalin `quran
 ```
 <repo>/
 ├─ src/                     kode aplikasi (Rust, egui + libmpv)
-├─ data/terjemahan/         terjemahan Kemenag per surah: NNN.json (nama file = nomor surah)
+├─ data/terjemahan/         languages.json + <kode>/NNN.json (terjemahan per bahasa & surah)
 ├─ tests/                   tes integrasi libmpv
 ├─ scripts/make-dist.ps1    pembuat paket dist/
 ├─ docs/                    desain, rencana, ikon, gambar README
@@ -255,11 +285,12 @@ Skrip menjalankan `cargo build --release`, membuat `dist/`, lalu menyalin `quran
 cargo test
 ```
 
-106 tes otomatis: 98 unit test (tags, surahs, paths, settings, theme, looping, timefmt, translation, render, player, app) dan 8 tes integrasi libmpv (butuh `libmpv-2.dll` dan video 001 di `Al-Quran/`).
+107 tes otomatis: 99 unit test (tags, surahs, paths, settings, theme, looping, timefmt, translation, render, player, app) dan 8 tes integrasi libmpv (butuh `libmpv-2.dll` dan video 001 di `Al-Quran/`).
 
 ## Kredit & lisensi
 
-- **Terjemahan**: Kementerian Agama RI melalui QuranEnc, edisi `indonesian_affairs` v1.0.1; data diambil dari quran-json (<https://quran-json.risanb.com/>). Disebarkan ulang apa adanya sesuai ketentuan QuranEnc (tanpa mengubah teks, dengan kredit dan versi).
+- **Terjemahan Indonesia**: Kementerian Agama RI melalui QuranEnc, edisi `indonesian_affairs` v1.0.1; data diambil dari quran-json (<https://quran-json.risanb.com/>). Disebarkan ulang apa adanya sesuai ketentuan QuranEnc (tanpa mengubah teks, dengan kredit dan versi).
+- **Terjemahan Inggris**: Noor International Center melalui QuranEnc, edisi `english_saheeh` v1.1.2. Disebarkan ulang apa adanya sesuai ketentuan QuranEnc (tanpa mengubah teks, dengan kredit dan versi).
 - **Mesin putar**: [mpv/libmpv](https://mpv.io/). `libmpv-2.dll` tidak disertakan di repo; unduh sendiri sesuai bagian di atas.
 - **UI & render**: [egui/eframe](https://github.com/emilk/egui) (MIT/Apache-2.0) dan [glow](https://github.com/grovesNL/glow).
 - **Video murottal**: tidak disertakan di repo; letakkan file milikmu sendiri di `Al-Quran/`.

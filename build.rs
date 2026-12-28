@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Number of surahs: `data/terjemahan/` holds one `NNN.json` per surah.
+/// Number of surahs: each language folder holds one `NNN.json` per surah.
 const SURAH_COUNT: u16 = 114;
 
 fn main() {
@@ -42,26 +42,137 @@ fn copy_libmpv(manifest_dir: &Path) {
     }
 }
 
-/// Generate `$OUT_DIR/translation_embed.rs`: `CHAPTER_FILES`, a table pairing
-/// each surah number with the bytes of `data/terjemahan/NNN.json`, embedded
-/// via `include_bytes!`.
+/// One language listed in `data/terjemahan/languages.json`.
+struct LanguageMeta {
+    code: String,
+    label: String,
+    attribution: String,
+}
+
+/// Read and validate `data/terjemahan/languages.json`: a non-empty JSON array
+/// of `{"code", "label", "attribution"}` objects in display order (first =
+/// default fallback), with non-empty fields and unique, path-safe codes.
+/// Any problem fails the build with a clear message.
+fn read_languages(data_dir: &Path) -> Vec<LanguageMeta> {
+    let path = data_dir.join("languages.json");
+    println!("cargo:rerun-if-changed=data/terjemahan/languages.json");
+    let raw = fs::read_to_string(&path).unwrap_or_else(|err| {
+        panic!(
+            "gagal membaca daftar bahasa terjemahan {}: {err}",
+            path.display()
+        )
+    });
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|err| {
+        panic!(
+            "daftar bahasa terjemahan {} bukan JSON yang valid: {err}",
+            path.display()
+        )
+    });
+    let items = value.as_array().unwrap_or_else(|| {
+        panic!(
+            "daftar bahasa terjemahan {} harus berupa array JSON",
+            path.display()
+        )
+    });
+    if items.is_empty() {
+        panic!(
+            "daftar bahasa terjemahan {} kosong; minimal satu bahasa diperlukan",
+            path.display()
+        );
+    }
+
+    let mut languages: Vec<LanguageMeta> = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let field = |name: &str| -> String {
+            item.get(name)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "entri #{} di {} harus punya field string {name:?}",
+                        index + 1,
+                        path.display()
+                    )
+                })
+                .to_string()
+        };
+        let meta = LanguageMeta {
+            code: field("code"),
+            label: field("label"),
+            attribution: field("attribution"),
+        };
+        if meta.code.is_empty()
+            || meta.label.trim().is_empty()
+            || meta.attribution.trim().is_empty()
+        {
+            panic!(
+                "entri #{} di {}: code, label, dan attribution tidak boleh kosong",
+                index + 1,
+                path.display()
+            );
+        }
+        if !meta
+            .code
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            panic!(
+                "entri #{} di {}: code {:?} hanya boleh berisi huruf, angka, '-' atau '_'",
+                index + 1,
+                path.display(),
+                meta.code
+            );
+        }
+        if languages.iter().any(|existing| existing.code == meta.code) {
+            panic!(
+                "daftar bahasa terjemahan {}: code {:?} duplikat",
+                path.display(),
+                meta.code
+            );
+        }
+        languages.push(meta);
+    }
+    languages
+}
+
+/// Generate `$OUT_DIR/translation_embed.rs`: `EMBEDDED_LANGUAGES`, one entry
+/// per language in `data/terjemahan/languages.json` (in file order), holding
+/// its `code`, `label`, `attribution` and the chapters of
+/// `data/terjemahan/<code>/NNN.json` embedded via `include_bytes!`.
 ///
-/// Every entry's surah number comes from the file name (`NNN.json`), and the
-/// paths are written as Rust string literals (`{:?}` escapes backslashes). A
-/// missing file fails the build instead of producing a partial table.
+/// Every chapter's surah number comes from the file name (`NNN.json`), and the
+/// paths are written as Rust string literals (`{:?}` escapes backslashes).
+/// Missing language files, an empty/invalid `languages.json` or duplicate
+/// codes fail the build instead of producing a partial table.
 fn generate_translation_table(manifest_dir: &Path) {
     let data_dir = manifest_dir.join("data").join("terjemahan");
+    let languages = read_languages(&data_dir);
+
     let mut entries = String::new();
     let mut missing = Vec::new();
-    for surah in 1..=SURAH_COUNT {
-        let rel = format!("data/terjemahan/{surah:03}.json");
-        println!("cargo:rerun-if-changed={rel}");
-        let path = data_dir.join(format!("{surah:03}.json"));
-        if !path.is_file() {
-            missing.push(rel);
-            continue;
+    for language in &languages {
+        let dir_rel = format!("data/terjemahan/{}", language.code);
+        println!("cargo:rerun-if-changed={dir_rel}");
+        let _ = writeln!(
+            entries,
+            "    EmbeddedLanguage {{\n        code: {:?},\n        label: {:?},\n        attribution: {:?},\n        chapters: &[",
+            language.code, language.label, language.attribution
+        );
+        for surah in 1..=SURAH_COUNT {
+            let rel = format!("{dir_rel}/{surah:03}.json");
+            println!("cargo:rerun-if-changed={rel}");
+            let path = data_dir
+                .join(&language.code)
+                .join(format!("{surah:03}.json"));
+            if !path.is_file() {
+                missing.push(rel);
+                continue;
+            }
+            let _ = writeln!(
+                entries,
+                "            ({surah}u16, include_bytes!({path:?})),"
+            );
         }
-        let _ = writeln!(entries, "    ({surah}u16, include_bytes!({path:?})),");
+        entries.push_str("        ],\n    },\n");
     }
     if !missing.is_empty() {
         panic!(
@@ -72,10 +183,10 @@ fn generate_translation_table(manifest_dir: &Path) {
     }
 
     let generated = format!(
-        "// @generated by build.rs from data/terjemahan/NNN.json (nama file = nomor surah).\n\
+        "// @generated by build.rs from data/terjemahan/languages.json and\n\
+         // data/terjemahan/<code>/NNN.json (nama file = nomor surah).\n\
          // Jangan diedit; ubah file JSON di data/terjemahan/ lalu build ulang.\n\
-         #[allow(dead_code)]\n\
-         static CHAPTER_FILES: [(u16, &[u8]); {SURAH_COUNT}] = [\n\
+         static EMBEDDED_LANGUAGES: &[EmbeddedLanguage] = &[\n\
          {entries}];\n"
     );
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));

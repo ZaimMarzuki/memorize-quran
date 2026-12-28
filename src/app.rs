@@ -20,7 +20,7 @@ use crate::surahs::{self, SurahInfo, VideoLibrary};
 use crate::tags::{MAX_NOTE_LEN, Tag, TagBook, round_ms, scan_tag_counts, validate_tag_fields};
 use crate::theme::ThemeChoice;
 use crate::timefmt::{format_tag_time, format_time};
-use crate::translation::{self, ATTRIBUTION, Translation};
+use crate::translation::{self, Language, Translation};
 
 const TOAST_DURATION: Duration = Duration::from_secs(3);
 
@@ -123,9 +123,13 @@ pub struct App {
     library: VideoLibrary,
     settings: Settings,
     book: Option<TagBook>,
-    /// Indonesian Quran translation, parsed once at startup from the embedded
-    /// `data/terjemahan/NNN.json` files (one per surah).
+    /// Quran translations of every language in `data/terjemahan/`, parsed once
+    /// at startup from the embedded `data/terjemahan/<kode>/NNN.json` files.
     translation: Translation,
+    /// Code of the language shown in the translation panel; always names a
+    /// language in `translation` (resolved at startup against the embedded
+    /// list) and persisted as `settings.translation_lang`.
+    translation_lang: String,
     /// `(surah, ayah)` whose footnote is currently shown under the active
     /// verse's translation; `None` when collapsed.
     footnote_open: Option<(u16, u16)>,
@@ -284,6 +288,8 @@ fn matches_search(surah: &SurahInfo, query: &str) -> bool {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let translation = translation::load();
+        let translation_lang = translation.default_language().code().to_string();
         let mut app = App {
             mpv: None,
             shared: SharedState::default(),
@@ -294,7 +300,8 @@ impl App {
             library: VideoLibrary::default(),
             settings: Settings::default(),
             book: None,
-            translation: translation::load(),
+            translation,
+            translation_lang,
             footnote_open: None,
             tag_warning: None,
             tag_counts: HashMap::new(),
@@ -350,6 +357,7 @@ impl App {
         self.tag_counts = scan_tag_counts(&paths.tags_dir);
         self.paths = Some(paths);
         self.library = library;
+        self.resolve_translation_lang();
 
         let lib = load_lib().map_err(|err| err.message())?;
         let mpv = Arc::new(Mpv::new(lib).map_err(|err| err.message())?);
@@ -524,6 +532,22 @@ impl App {
         if let Err(err) = settings::save(&paths.settings_file, &self.settings) {
             self.show_toast(format!("Gagal menyimpan pengaturan: {err}"));
         }
+    }
+
+    /// Pick the translation panel's language from `settings.translation_lang`,
+    /// falling back to the default language (first in `languages.json`) when
+    /// the saved code names no embedded language. The corrected code is
+    /// stored back in the settings so the fallback persists.
+    fn resolve_translation_lang(&mut self) {
+        if self
+            .translation
+            .language(&self.settings.translation_lang)
+            .is_none()
+        {
+            self.settings.translation_lang = self.translation.default_language().code().to_string();
+            self.save_settings();
+        }
+        self.translation_lang = self.settings.translation_lang.clone();
     }
 
     fn set_speed(&mut self, speed: f64) {
@@ -1830,10 +1854,20 @@ impl App {
         }
     }
 
+    /// Language shown in the translation panel: the selected one, or the
+    /// default language from `languages.json` when the code is unknown.
+    fn active_language(&self) -> &Language {
+        self.translation
+            .language(&self.translation_lang)
+            .unwrap_or_else(|| self.translation.default_language())
+    }
+
     /// Panel directly above the transport controls and below the video: the
-    /// translation of the currently active tagged ayah. Clicking a verse that
-    /// has a footnote toggles it underneath. Colors come from `ui.visuals()`
-    /// only, so the panel follows all four themes.
+    /// translation of the currently active tagged ayah in the chosen language.
+    /// The header row holds the language switcher and that language's
+    /// attribution; clicking a verse that has a footnote toggles it underneath.
+    /// Colors come from `ui.visuals()` only, so the panel follows all four
+    /// themes.
     fn translation_panel(&mut self, ui: &mut egui::Ui) {
         // The active ayah needs the current surah's own playback position and
         // tag book; `current_time_state` is `None` while a file loads (or no
@@ -1847,10 +1881,10 @@ impl App {
                     .map(|tag| tag.ayah)
             }))
             .and_then(|(surah, ayah)| {
-                let verse = self.translation.verse(surah, ayah)?;
+                let verse = self.active_language().verse(surah, ayah)?.clone();
                 Some((surah, ayah, verse))
             });
-        let Some((surah, ayah, verse)) = active else {
+        let Some((surah, ayah, mut verse)) = active else {
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(
@@ -1864,34 +1898,89 @@ impl App {
             return;
         };
 
-        let footnote_open = self.footnote_open == Some((surah, ayah));
+        let mut chosen_lang: Option<String> = None;
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 egui::RichText::new(format!("Terjemahan · Ayat {ayah}"))
                     .small()
                     .strong(),
             );
-            // Attribution right-aligned on the header row when it fits next to
-            // the heading, otherwise wrapped onto its own line first: a plain
-            // right-to-left layout would let a too-wide label spill left over
-            // the heading (same guard as the time label in `controls_bar`).
+            let language = self.active_language();
+            let attribution = language.attribution();
+            // Right side: the language combo at the far right, then the active
+            // language's attribution to its left. The whole right side moves
+            // onto its own line first when it does not fit next to the
+            // heading: a plain right-to-left layout would let a too-wide label
+            // spill left over the heading (same guard as the time label in
+            // `controls_bar`).
             let attribution_width = ui
                 .painter()
                 .layout_no_wrap(
-                    ATTRIBUTION.to_string(),
+                    attribution.to_string(),
                     egui::FontId::proportional(11.0),
                     ui.visuals().weak_text_color(),
                 )
                 .size()
                 .x;
-            if ui.available_size_before_wrap().x < attribution_width + ui.spacing().item_spacing.x {
+            let combo_text_width = ui
+                .painter()
+                .layout_no_wrap(
+                    language.label().to_string(),
+                    egui::TextStyle::Button.resolve(ui.style()),
+                    ui.visuals().text_color(),
+                )
+                .size()
+                .x;
+            // Outer width of the closed combo button: the larger of
+            // `combo_width` and its natural content (label + arrow icon +
+            // padding). `.width()` below makes the button exactly this wide so
+            // the fit check uses its real width.
+            let combo_width = ui.spacing().combo_width.max(
+                combo_text_width
+                    + ui.spacing().icon_spacing
+                    + ui.spacing().icon_width
+                    + 2.0 * ui.spacing().button_padding.x,
+            );
+            let spacing = ui.spacing().item_spacing.x;
+            let right_width = combo_width + spacing + attribution_width;
+            if ui.available_size_before_wrap().x < right_width + spacing {
                 ui.end_row();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(ATTRIBUTION).weak().size(11.0));
+                let mut code = self.translation_lang.clone();
+                egui::ComboBox::from_id_salt("translation_lang")
+                    .width(combo_width)
+                    .selected_text(language.label())
+                    .show_ui(ui, |ui| {
+                        for option in self.translation.languages() {
+                            ui.selectable_value(
+                                &mut code,
+                                option.code().to_string(),
+                                option.label(),
+                            );
+                        }
+                    });
+                if code != self.translation_lang {
+                    chosen_lang = Some(code);
+                }
+                // `.wrap()` so on a very narrow row the attribution wraps in
+                // the space left of the combo instead of pushing the combo out.
+                ui.add(egui::Label::new(egui::RichText::new(attribution).weak().size(11.0)).wrap());
             });
         });
+        if let Some(code) = chosen_lang {
+            self.translation_lang = code.clone();
+            self.settings.translation_lang = code;
+            self.footnote_open = None;
+            self.save_settings();
+            // Show the newly chosen language in the body of this same frame.
+            match self.active_language().verse(surah, ayah).cloned() {
+                Some(updated) => verse = updated,
+                None => return,
+            }
+        }
 
+        let footnote_open = self.footnote_open == Some((surah, ayah));
         let mut toggle_footnote = false;
         egui::ScrollArea::vertical()
             .id_salt("terjemahan_scroll")
