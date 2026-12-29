@@ -713,6 +713,48 @@ impl App {
         response
     }
 
+    /// Gear icon button that opens the settings dialog, drawn from shapes
+    /// because the bundled fonts have no gear glyph (⚙).
+    fn settings_icon_button(ui: &mut egui::Ui) -> egui::Response {
+        let size = egui::Vec2::splat(28.0);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if ui.is_rect_visible(rect) {
+            let visuals = ui.style().interact(&response);
+            let painter = ui.painter();
+            painter.rect(
+                rect,
+                visuals.corner_radius,
+                visuals.weak_bg_fill,
+                visuals.bg_stroke,
+                egui::StrokeKind::Inside,
+            );
+            let color = visuals.fg_stroke.color;
+            let c = rect.center();
+            // Eight teeth as convex trapezoids around a circular body.
+            for k in 0..8 {
+                let angle = k as f32 * std::f32::consts::TAU / 8.0;
+                let (sa, ca) = angle.sin_cos();
+                let local = |x: f32, y: f32| c + egui::vec2(x * ca - y * sa, x * sa + y * ca);
+                let tooth = vec![
+                    local(5.0, -2.0),
+                    local(9.0, -1.5),
+                    local(9.0, 1.5),
+                    local(5.0, 2.0),
+                ];
+                painter.add(egui::Shape::convex_polygon(
+                    tooth,
+                    color,
+                    egui::Stroke::NONE,
+                ));
+            }
+            painter.circle_filled(c, 6.4, color);
+            // The centre hole shows the button background through.
+            painter.circle_filled(c, 2.7, visuals.weak_bg_fill);
+        }
+        response
+    }
+
     /// Play/Pause click; at EOF the button restarts the video from 0.
     fn play_pause_clicked(&mut self, eof: bool) {
         if self.current.is_none() {
@@ -1694,10 +1736,6 @@ impl App {
             if ui.button(strings.controls_fullscreen).clicked() {
                 self.toggle_fullscreen(ui.ctx());
             }
-            if ui.button(strings.settings_button).clicked() {
-                self.show_settings = !self.show_settings;
-                self.show_help = false;
-            }
             if ui
                 .button("?")
                 .on_hover_text(strings.controls_help_tooltip)
@@ -2335,7 +2373,20 @@ impl App {
             .resizable(true)
             .default_size(210.0)
             .show(ui, |ui| {
-                ui.heading(strings.surah_heading);
+                // Title row: "Surah" heading with the settings gear at the
+                // top-left corner of the window (end of this panel's header).
+                ui.horizontal(|ui| {
+                    ui.heading(strings.surah_heading);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if Self::settings_icon_button(ui)
+                            .on_hover_text(strings.settings_button)
+                            .clicked()
+                        {
+                            self.show_settings = !self.show_settings;
+                            self.show_help = false;
+                        }
+                    });
+                });
                 ui.add(
                     egui::TextEdit::singleline(&mut self.search)
                         .hint_text(strings.surah_search_hint)
