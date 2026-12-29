@@ -129,7 +129,7 @@ Translation language is separate from the app's UI language (see [UI language](#
 
 ## Themes
 
-The theme is chosen in the **Settings** dialog, opened by the `Settings` button (Indonesian UI: `Pengaturan`) in the controls row (under the seek bar, between `Fullscreen` and `?`). The dialog contains **Interface language** and **Theme**. A theme applies as soon as it is picked and is stored in `settings.json` via the `theme` field:
+The theme is chosen in the **Settings** dialog, opened by the gear icon button (tooltip `Settings`; Indonesian UI: `Pengaturan`) at the top of the left **Surah** panel — the top-left corner of the window. The dialog contains **Interface language** and **Theme**. A theme applies as soon as it is picked and is stored in `settings.json` via the `theme` field:
 
 - **Dark** (`"dark"`, default) — standard dark look.
 - **Light** (`"light"`) — standard light look.
@@ -150,12 +150,12 @@ Older `settings.json` files without `"theme"` still load and use the Dark theme.
 
 The **Settings** dialog also holds the interface language: **Indonesian** (default) and **English**. As soon as the language changes, all interface text switches without a restart — panel labels, buttons, tooltips, the hotkey help window, dialogs, toasts, and error/validation messages (including theme names, e.g. Gelap/Terang ↔ Dark/Light). The choice is stored in `settings.json` via `ui_lang` (`"id"` or `"en"`); older files without the field load as `"id"`. An unknown code falls back to Indonesian and the stored value is corrected.
 
-What is not translated: surah names, the translation text and its credit lines, the languages' own names in dropdowns (`Indonesia`, `English`), and the `Pemutar Al-Quran` brand (window title and error/hint screens).
+What is not translated: surah names, the translation text and its credit lines, the languages' own names in dropdowns (`Indonesia`, `English`), and the `Memorize Quran` brand (window title and error/hint screens).
 
 <p align="center">
-  <img src="docs/images/ui-english.jpg" width="88%" alt="English UI with the Settings dialog: Interface language English and Theme Dark; the translation panel below still uses the selected translation language (Indonesian)">
+  <img src="docs/images/ui-english.jpg" width="88%" alt="English interface: the Surah panel with the settings gear at the top-left, Verse 2 title, English translation and English-language controls">
   <br>
-  <sub>English UI with the <b>Settings</b> dialog — the translation language in the bottom panel stays separate (here still Indonesian).</sub>
+  <sub>English UI and English translation — the translation language in the bottom panel is picked separately from the interface language.</sub>
 </p>
 
 Adding a new UI language takes one new `const Strings` in `src/i18n.rs` (the compiler checks that every text field is filled) plus one entry in `LANGUAGES` (`code`, native name, `&Strings`); the first entry is the default. All UI text is read from the active language's `Strings`, so no other code needs touching.
@@ -167,7 +167,7 @@ Adding a new UI language takes one new `const Strings` in `src/i18n.rs` (the com
 - Click a tag row, the `Tag <`/`Tag >` buttons, or `↑`/`↓` to jump.
 - Tag markers on the seek bar can be clicked-and-dragged left/right to adjust their start time (hold `Shift` while dragging for 0.1× fine motion). Clicking a marker without dragging jumps to that tag and selects it. The selected tag can also be nudged with `Alt+←`/`Alt+→` by 50 ms (`Alt+Shift+←`/`Alt+Shift+→` by 10 ms). Changes save immediately; an active loop follows along.
 - The `Edit` / `Delete` buttons on a tag row change its note, ayah number, or start time, or delete the tag (with confirmation).
-- The `Settings` button in the controls row opens the settings dialog (interface language and theme); `Esc` or `Close` (Indonesian: `Tutup`) closes it, and other hotkeys are disabled while it is open.
+- The gear button at the top of the Surah panel opens the settings dialog (interface language and theme); `Esc` or `Close` (Indonesian: `Tutup`) closes it, and other hotkeys are disabled while it is open.
 - The `?` button in the controls row opens the hotkey list; typing in a text field (search, note, form) never triggers hotkeys.
 
 ### Hotkeys

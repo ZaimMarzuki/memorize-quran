@@ -13,6 +13,24 @@ fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     copy_libmpv(&manifest_dir);
     generate_translation_table(&manifest_dir);
+    embed_exe_icon(&manifest_dir);
+}
+
+/// Embed `assets/icon.ico` as the Windows executable icon (Explorer, taskbar).
+fn embed_exe_icon(manifest_dir: &Path) {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let icon = manifest_dir.join("assets").join("icon.ico");
+    if !icon.is_file() {
+        return;
+    }
+    println!("cargo:rerun-if-changed={}", icon.display());
+    let mut res = winresource::WindowsResource::new();
+    res.set_icon(&icon.to_string_lossy());
+    if let Err(err) = res.compile() {
+        panic!("gagal menyematkan ikon exe {}: {err}", icon.display());
+    }
 }
 
 /// Copy `libmpv-2.dll` next to the built executable.
