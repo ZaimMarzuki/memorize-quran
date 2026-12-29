@@ -1,13 +1,17 @@
 <p align="center">
-  <img src="docs/brand/logo.svg" width="144" height="144" alt="Logo Memorize Quran: mushaf terbuka dengan tombol play dan panah loop">
+  <img src="docs/brand/logo.svg" width="144" height="144" alt="Memorize Quran logo: an open mushaf with a play button and loop arrows">
 </p>
 
 <h1 align="center">Memorize Quran</h1>
 
 <p align="center">
-  <b>Pemutar video Al-Quran untuk menghafal — ditulis dari nol dengan Rust di sisi aplikasi (egui + OpenGL) dan libmpv sebagai mesin putar.</b><br>
-  Tandai ayat di detik mana pun sambil menonton, lompat, loop setengah ayat atau rentang antar tag,<br>
-  baca terjemahan Indonesia dan Inggris, pilih bahasa antarmuka serta tema — native, offline, dan cepat. Tanpa Electron, tanpa web view.
+  <a href="README.md"><b>English</b></a> · <a href="README.id.md">Bahasa Indonesia</a>
+</p>
+
+<p align="center">
+  <b>A fast Quran memorization video player — written from scratch in Rust (egui + OpenGL) with libmpv as the playback engine.</b><br>
+  Tag ayahs at any second while you watch, jump straight to them, loop half an ayah or a range between tags,<br>
+  read the Indonesian and English translation, pick your UI language and theme — native, offline, and fast. No Electron, no web view.
 </p>
 
 <p align="center">
@@ -15,85 +19,85 @@
   <img alt="Windows 10/11 x64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2f7bf5?style=flat-square&logo=windows">
   <img alt="UI: egui 0.38" src="https://img.shields.io/badge/UI-egui%200.38-16a34a?style=flat-square">
   <img alt="Playback: libmpv" src="https://img.shields.io/badge/playback-libmpv-6913d6?style=flat-square">
-  <img alt="Tes: 121 lulus" src="https://img.shields.io/badge/tes-121%20lulus-2ea44f?style=flat-square">
+  <img alt="Tests: 121 passing" src="https://img.shields.io/badge/tests-121%20passing-2ea44f?style=flat-square">
 </p>
 
 <p align="center">
-  <a href="#fitur">Fitur</a> ·
-  <a href="#terjemahan">Terjemahan</a> ·
-  <a href="#tema">Tema</a> ·
-  <a href="#cara-pakai">Cara pakai</a> ·
-  <a href="#hotkey">Hotkey</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#translation">Translation</a> ·
+  <a href="#themes">Themes</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#hotkeys">Hotkeys</a> ·
   <a href="#loop">Loop</a> ·
-  <a href="#layar-penuh">Layar penuh</a> ·
-  <a href="#tag--data">Tag &amp; data</a> ·
-  <a href="#menjalankan-dari-sumber">Menjalankan</a> ·
-  <a href="#kredit--lisensi">Kredit</a>
+  <a href="#fullscreen">Fullscreen</a> ·
+  <a href="#tags--data">Tags &amp; data</a> ·
+  <a href="#running-from-source">Run from source</a> ·
+  <a href="#credits--licence">Credits</a>
 </p>
 
 <br>
 
 <p align="center">
-  <img src="docs/images/screenshot.jpg" alt="Memorize Quran memutar surah Al-Fatihah ayat 2: empat tag di seek bar, daftar tag di panel kanan, dan panel terjemahan di bawah video" width="100%">
+  <img src="docs/images/screenshot.jpg" alt="Memorize Quran playing Surah Al-Fatihah, ayah 2: four tags on the seek bar, the tag list in the right panel, and the translation panel under the video" width="100%">
   <br>
-  <sub>Al-Fatihah ayat 2 — empat tag di seek bar, daftar tag di kanan, terjemahan di bawah video.</sub>
+  <sub>Al-Fatihah, ayah 2 — four tags on the seek bar, the tag list on the right, the translation under the video.</sub>
 </p>
 
 > [!NOTE]
-> **Bring Your Own Videos.** Repo ini tidak menyertakan file video maupun `libmpv-2.dll`.
-> Pakai koleksi murottalmu sendiri: taruh video di folder `Al-Quran/` di sebelah `.exe`
-> (lihat [Bring Your Own Videos](#bring-your-own-videos)).
+> **Bring Your Own Videos.** This repo includes neither video files nor `libmpv-2.dll`.
+> Use your own recitation collection: put the videos in an `Al-Quran/` folder next to the `.exe`
+> (see [Bring Your Own Videos](#bring-your-own-videos)).
 
 <table>
   <tr>
     <td width="25%" valign="top">
-      <h3>🏷️ Tag di detik mana pun</h3>
-      Pasang penanda di awal ayat atau di tengah ayat yang panjang, lengkap dengan catatan opsional. Geser penanda di timeline untuk fine-tuning per milidetik.
+      <h3>🏷️ Tag at any second</h3>
+      Place markers at the start of an ayah or in the middle of a long one, with an optional note. Drag markers on the timeline for millisecond fine-tuning.
     </td>
     <td width="25%" valign="top">
-      <h3>🔁 Loop yang paham tag</h3>
-      Ulangi satu segmen (satu ayat penuh atau setengah ayat) atau rentang antar dua tag. Mulus, tanpa jeda, dengan hitungan ∞ / 1× / 3× / 5× / 10×.
+      <h3>🔁 Loops that understand tags</h3>
+      Repeat a segment (a whole ayah or half of one) or a range between two tags. Seamless, with ∞ / 1× / 3× / 5× / 10× counts.
     </td>
     <td width="25%" valign="top">
-      <h3>📖 Terjemahan Indonesia &amp; Inggris</h3>
-      Terjemahan ayat yang sedang aktif tampil tepat di bawah video — pilih bahasa Indonesia atau Inggris lewat daftar di panel. Ayat bercatatan kaki bisa diklik untuk membuka catatannya.
+      <h3>📖 Indonesian &amp; English translation</h3>
+      The active ayah's translation sits right under the video — switch languages from the panel dropdown. Verses with footnotes open them on click.
     </td>
     <td width="25%" valign="top">
-      <h3>⚡ Native dan cepat</h3>
-      Rust + egui + OpenGL, video lewat libmpv dengan decode hardware. Offline sepenuhnya; semua tag dan pengaturan tersimpan lokal.
+      <h3>⚡ Native and fast</h3>
+      Rust + egui + OpenGL, playback via libmpv with hardware decoding. Fully offline; every tag and setting stays on your machine.
     </td>
   </tr>
 </table>
 
 <br>
 
-## Fitur
+## Features
 
-- **Video per surah** — daftar 114 surah dengan pencarian, jumlah ayat, dan penanda `• N tag` untuk surah yang sudah punya tag. Surah tanpa file tampil abu-abu.
-- **Tag bebas** — satu tag = nomor ayat + waktu mulai + catatan opsional (maks. 40 karakter). Beberapa tag boleh memakai nomor ayat yang sama (mis. awal dan tengah ayat panjang). Tersimpan otomatis ke `tags/NNN.json` setiap perubahan.
-- **Lompat akurat** — klik baris tag, tombol `Tag <` / `Tag >`, atau `↑`/`↓`. Seek selalu ke waktu yang ditandai (exact), bukan ke keyframe terdekat.
-- **Geser penanda di seek bar** — atur waktu mulai tag dengan menggeser penandanya; tahan `Shift` untuk gerakan halus 0,1×, atau pakai `Alt+←`/`Alt+→` per 50 ms (`Alt+Shift` per 10 ms).
-- **Loop** — `Segmen ini` (mengikuti tag aktif), `Rentang` antar dua tag atau sampai `Akhir video`, jumlah ulangan ∞/1×/3×/5×/10×, hotkey `L`.
-- **Terjemahan** — Indonesia (Kemenag RI, QuranEnc v1.0.1) dan Inggris (Noor International Center, QuranEnc v1.1.2); pilih bahasa lewat daftar di panel, pilihan tersimpan di `settings.json`. Tertanam per surah di dalam exe.
-- **4 tema** — Gelap, Terang, Hijau (hijau muda), Biru (biru muda); dipilih di dialog **Pengaturan** dan tersimpan di `settings.json`.
-- **Bahasa antarmuka** — Indonesia (bawaan) dan English; diganti kapan saja lewat dialog **Pengaturan** dan langsung berlaku tanpa restart. Seluruh teks UI — panel, tombol, tooltip, jendela hotkey, toast, hingga pesan kesalahan/validasi — mengikuti bahasa antarmuka; pilihan tersimpan di `settings.json` (`ui_lang`).
-- **Kontrol lengkap** — play/pause, seek bar dengan penanda tag, kecepatan 0,5×–2×, volume, bisu, layar penuh tanpa bingkai, replay saat video selesai, lanjut dari posisi terakhir.
-- **Tahan banting** — penyimpanan atomik, pemulihan file tag rusak (`.bak`), dan layar error yang jelas bila `libmpv-2.dll` atau folder video tidak ditemukan.
+- **One video per surah** — a list of all 114 surahs with search, ayah counts, and a `• N tags` marker on surahs that already have tags. Surahs without a video file are shown greyed out.
+- **Free-form tags** — a tag is an ayah number + start time + optional note (max. 40 characters). Several tags may share the same ayah number (e.g. the start and the middle of a long ayah). Saved automatically to `tags/NNN.json` on every change.
+- **Exact jumps** — click a tag row, the `Tag <` / `Tag >` buttons, or `↑`/`↓`. Seeking always lands on the exact tagged time, not the nearest keyframe.
+- **Drag markers on the seek bar** — adjust a tag's start time by dragging its marker; hold `Shift` for 0.1× fine motion, or use `Alt+←`/`Alt+→` for 50 ms steps (`Alt+Shift` for 10 ms).
+- **Loop** — `This segment` (follows the active tag), `Range` between two tags or up to `End of video`, repeat counts ∞/1×/3×/5×/10×, hotkey `L`.
+- **Translation** — Indonesian (Kemenag RI, QuranEnc v1.0.1) and English (Noor International Center, QuranEnc v1.1.2); pick the language from the panel dropdown, the choice is stored in `settings.json`. Embedded per surah inside the exe.
+- **4 themes** — Dark, Light, Green (light green), Blue (light blue); chosen in the **Settings** dialog and stored in `settings.json`.
+- **UI language** — Indonesian (default) and English; switch any time from the **Settings** dialog and it applies instantly, no restart. Every UI string — panels, buttons, tooltips, the hotkey window, toasts, even error/validation messages — follows the UI language; stored in `settings.json` (`ui_lang`).
+- **Full player controls** — play/pause, seek bar with tag markers, 0.5×–2× speed, volume, mute, borderless fullscreen, replay at the end, resume from the last position.
+- **Hardened** — atomic saves, corrupt tag-file recovery (`.bak`), and clear error screens when `libmpv-2.dll` or the video folder is missing.
 
-## Terjemahan
+## Translation
 
-Terjemahan Al-Quran berbahasa **Indonesia** dan **English** tertanam di dalam aplikasi dan tampil di panel tepat di bawah video, di atas baris tombol putar (`Tag <` / `Tag >`), untuk ayat dari tag yang sedang aktif.
+The Quran translation in **Indonesian** and **English** is embedded in the app and shown in a panel right under the video, above the transport row (`Tag <` / `Tag >`), for the ayah of the currently active tag.
 
-- **Indonesia** — Kementerian Agama RI melalui QuranEnc, edisi `indonesian_affairs` v1.0.1 ("Indonesian Translation - Ministry of Religious Affairs"); data diambil dari quran-json (<https://quran-json.risanb.com/>, terjemahan `id-affairs`). Baris kredit: `Terjemahan: Kemenag RI · QuranEnc v1.0.1`.
-- **English** — Noor International Center melalui QuranEnc, edisi `english_saheeh` v1.1.2 ("English Translation - Noor International Center"). Teks ditampilkan apa adanya dari sumbernya, termasuk nomor ayat di awal (`(n)`) dan penanda catatan kaki seperti `[2]`. Baris kredit: `Translation: Noor International Center · QuranEnc v1.1.2`.
+- **Indonesian** — Kementerian Agama RI via QuranEnc, edition `indonesian_affairs` v1.0.1 ("Indonesian Translation - Ministry of Religious Affairs"); data from quran-json (<https://quran-json.risanb.com/>, translation `id-affairs`). Credit line: `Terjemahan: Kemenag RI · QuranEnc v1.0.1`.
+- **English** — Noor International Center via QuranEnc, edition `english_saheeh` v1.1.2 ("English Translation - Noor International Center"). Shown verbatim as in the source, including the verse number prefix (`(n)`) and footnote markers such as `[2]`. Credit line: `Translation: Noor International Center · QuranEnc v1.1.2`.
 
-Pilihan bahasa ada di daftar (`ComboBox`) di ujung kanan baris judul panel, dengan baris kredit bahasa yang aktif di sebelah kirinya. Pilihan langsung berlaku dan tersimpan di `settings.json` lewat field `translation_lang` (mis. `"id"` atau `"en"`), jadi bahasa yang terakhir dipilih menjadi bawaan saat aplikasi dibuka lagi. Bila `translation_lang` berisi kode yang tidak dikenal, aplikasi memakai bahasa pertama di `languages.json` dan membetulkan nilai tersimpannya.
+The language picker is the dropdown at the right end of the panel header; the active language's credit line sits to its left. The choice applies immediately and is stored in `settings.json` via `translation_lang` (e.g. `"id"` or `"en"`), so the last language picked becomes the default next time the app opens. If `translation_lang` holds an unknown code, the app falls back to the first language in `languages.json` and corrects the stored value.
 
-Bahasa terjemahan ini terpisah dari bahasa antarmuka aplikasi (lihat [Bahasa antarmuka](#bahasa-antarmuka)): mengganti bahasa antarmuka tidak mengubah bahasa terjemahan di panel, dan sebaliknya.
+Translation language is separate from the app's UI language (see [UI language](#ui-language)): changing one does not change the other.
 
-### Format data
+### Data format
 
-- `data/terjemahan/languages.json` — daftar bahasa yang tersedia, berurutan sesuai urutan di daftar pilihan; entri pertama adalah bahasa bawaan. Tiap entri berisi `code`, `label`, dan `attribution`:
+- `data/terjemahan/languages.json` — the available languages, ordered as in the dropdown; the first entry is the default fallback. Each entry has `code`, `label`, and `attribution`:
 
 ```json
 [
@@ -110,108 +114,108 @@ Bahasa terjemahan ini terpisah dari bahasa antarmuka aplikasi (lihat [Bahasa ant
 ]
 ```
 
-- `data/terjemahan/<kode>/NNN.json` — satu file per surah per bahasa: nama file = nomor surah, satu objek bab (`{"id":N,"verses":[...]}`) per file, apa adanya dari sumbernya.
-- Saat build, `build.rs` membaca `languages.json` lalu membuat tabel `EMBEDDED_LANGUAGES` di folder `OUT_DIR` yang memasangkan tiap bahasa (kode, label, attribution) dengan nomor surah (diambil dari nama file) dan isi `data/terjemahan/<kode>/NNN.json` lewat `include_bytes!`; tabel itu di-`include!` oleh `src/translation.rs`. Terjemahan ikut masuk ke exe, jadi tidak perlu disalin ke folder data.
-- Setiap surah divalidasi saat dimuat untuk setiap bahasa: `id` bab harus sama dengan nomor surah (nama file), id ayat harus berurutan `1..=n`, dan jumlah ayat harus sama dengan tabel surah. Surah yang gagal validasi tidak ditampilkan sama sekali untuk bahasa itu saja (panel menampilkan petunjuk biasa), sehingga isi file tidak bisa tertukar dengan surah atau bahasa lain.
-- Panel menampilkan `Terjemahan · Ayat N`, teks terjemahan ayat aktif dalam bahasa terpilih, daftar pilihan bahasa, dan baris kredit bahasa itu di baris judul. Teks terjemahan tidak diubah; ayat panjang bisa digulir di dalam panel.
-- Ayat yang punya catatan kaki ditandai penanda angka di teksnya (mis. `1)`); klik teks terjemahan untuk membuka/menutup `Catatan kaki: …` di bawahnya. Mengganti bahasa menutup catatan kaki yang sedang terbuka.
-- Lisensi: QuranEnc mengizinkan penyebaran ulang terjemahan apa adanya selama sumber dan versinya dicantumkan; karena itu teks terjemahan tidak boleh diubah dan baris kredit di panel harus tetap tampil.
+- `data/terjemahan/<code>/NNN.json` — one file per surah per language: file name = surah number, one chapter object (`{"id":N,"verses":[...]}`) per file, verbatim from the source.
+- At build time, `build.rs` reads `languages.json` and generates the `EMBEDDED_LANGUAGES` table in `OUT_DIR`, pairing each language (code, label, attribution) with the surah number (taken from the file name) and the bytes of `data/terjemahan/<code>/NNN.json` via `include_bytes!`; `src/translation.rs` `include!`s that table. The translations are baked into the exe, so nothing needs to be copied to the data folder.
+- Every surah is validated on load for every language: the chapter `id` must equal the surah number (from the file name), verse ids must be sequential `1..=n`, and the verse count must match the surah table. A surah that fails validation is not shown at all for that language only (the panel shows its normal hint), so file contents can never get mixed up between surahs or languages.
+- The panel shows `Terjemahan · Ayat N` (or `Translation · Verse N` in the English UI), the active ayah's translation in the selected language, the language dropdown, and that language's credit line in the header row. Translation text is never altered; long verses scroll inside the panel.
+- Verses with footnotes carry a footnote marker in the text (e.g. `1)` or `[2]`); click the translation text to open/close `Catatan kaki: …` below it. Switching language closes an open footnote.
+- Licence: QuranEnc permits verbatim redistribution of the translations as long as source and version are credited; the translation text must therefore stay unmodified and the credit line in the panel must stay visible.
 
-### Menambah bahasa
+### Adding a language
 
-1. Buat folder `data/terjemahan/<kode>/` lalu isi `001.json` … `114.json` (satu objek bab per surah, format sama seperti di atas).
-2. Tambahkan entri `{"code": "<kode>", "label": "<nama bahasa>", "attribution": "<baris kredit>"}` ke `data/terjemahan/languages.json`. Urutan entri = urutan di daftar pilihan; entri pertama = bahasa bawaan.
-3. Build ulang. Build gagal dengan pesan yang jelas bila `languages.json` kosong atau tidak valid, ada `code` ganda, atau ada file surah yang hilang; validasi per surah tetap berlaku untuk bahasa baru.
+1. Create `data/terjemahan/<code>/` and add `001.json` … `114.json` (one chapter object per surah, same format as above).
+2. Add an entry `{"code": "<code>", "label": "<language name>", "attribution": "<credit line>"}` to `data/terjemahan/languages.json`. Entry order = dropdown order; the first entry = default.
+3. Rebuild. The build fails with a clear message if `languages.json` is empty or invalid, has duplicate codes, or any surah file is missing; the per-surah validation still applies to the new language.
 
-## Tema
+## Themes
 
-Tema dipilih di dialog **Pengaturan**, yang dibuka lewat tombol `Pengaturan` di baris kontrol (di bawah seek bar, di antara `Layar penuh` dan `?`). Dialog ini berisi **Bahasa antarmuka** dan **Tema**. Tema langsung berganti saat dipilih dan tersimpan di `settings.json` lewat field `theme`:
+The theme is chosen in the **Settings** dialog, opened by the `Settings` button (Indonesian UI: `Pengaturan`) in the controls row (under the seek bar, between `Fullscreen` and `?`). The dialog contains **Interface language** and **Theme**. A theme applies as soon as it is picked and is stored in `settings.json` via the `theme` field:
 
-- **Gelap** (`"dark"`, bawaan) — tampilan gelap standar.
-- **Terang** (`"light"`) — tampilan terang standar.
-- **Hijau** (`"green"`) — tampilan terang bernuansa hijau muda.
-- **Biru** (`"blue"`) — tampilan terang bernuansa biru muda.
+- **Dark** (`"dark"`, default) — standard dark look.
+- **Light** (`"light"`) — standard light look.
+- **Green** (`"green"`) — light look with a soft light-green tint.
+- **Blue** (`"blue"`) — light look with a soft light-blue tint.
 
-File `settings.json` lama yang belum punya `"theme"` tetap dimuat dan memakai tema Gelap.
-
-<p align="center">
-  <img src="docs/images/theme-dark.jpg" width="49%" alt="Tema Gelap">
-  <img src="docs/images/theme-light.jpg" width="49%" alt="Tema Terang">
-  <br>
-  <img src="docs/images/theme-green.jpg" width="49%" alt="Tema Hijau">
-  <img src="docs/images/theme-blue.jpg" width="49%" alt="Tema Biru">
-</p>
-
-### Bahasa antarmuka
-
-Dialog **Pengaturan** juga berisi pilihan bahasa antarmuka: **Indonesia** (bawaan) dan **English**. Begitu bahasa diganti, seluruh teks antarmuka langsung berganti tanpa restart — label panel, tombol, tooltip, jendela bantuan hotkey, dialog, toast, dan pesan kesalahan/validasi (termasuk nama tema, mis. Gelap/Terang ↔ Dark/Light). Pilihan tersimpan di `settings.json` lewat field `ui_lang` (`"id"` atau `"en"`); file lama tanpa field itu dimuat sebagai `"id"`. Kode yang tidak dikenal jatuh kembali ke Indonesia dan nilai tersimpannya dibetulkan.
-
-Yang tidak ikut diterjemahkan: nama surah, isi terjemahan beserta baris kreditnya, nama asli bahasa di daftar pilihan (`Indonesia`, `English`), dan merek `Pemutar Al-Quran` (judul jendela serta layar error/petunjuk).
+Older `settings.json` files without `"theme"` still load and use the Dark theme.
 
 <p align="center">
-  <img src="docs/images/ui-english.jpg" width="88%" alt="Antarmuka bahasa Inggris dengan dialog Settings: Interface language English dan Theme Dark; panel terjemahan di bawah tetap memakai bahasa terjemahan yang dipilih (Indonesia)">
+  <img src="docs/images/theme-dark.jpg" width="49%" alt="Dark theme">
+  <img src="docs/images/theme-light.jpg" width="49%" alt="Light theme">
   <br>
-  <sub>Antarmuka bahasa Inggris dengan dialog <b>Settings</b> — bahasa terjemahan di panel bawah tetap terpisah (di sini masih Indonesia).</sub>
+  <img src="docs/images/theme-green.jpg" width="49%" alt="Green theme">
+  <img src="docs/images/theme-blue.jpg" width="49%" alt="Blue theme">
 </p>
 
-Menambah bahasa antarmuka baru cukup dengan satu `const Strings` baru di `src/i18n.rs` (kompilator memastikan semua field teks terisi) lalu satu entri di `LANGUAGES` (`code`, nama asli, `&Strings`); entri pertama adalah bahasa bawaan. Semua teks UI diambil dari `Strings` bahasa aktif, jadi tidak ada teks UI yang perlu diubah di tempat lain.
+### UI language
 
-## Cara pakai
+The **Settings** dialog also holds the interface language: **Indonesian** (default) and **English**. As soon as the language changes, all interface text switches without a restart — panel labels, buttons, tooltips, the hotkey help window, dialogs, toasts, and error/validation messages (including theme names, e.g. Gelap/Terang ↔ Dark/Light). The choice is stored in `settings.json` via `ui_lang` (`"id"` or `"en"`); older files without the field load as `"id"`. An unknown code falls back to Indonesian and the stored value is corrected.
 
-- Klik surah di panel kiri untuk membuka dan memutar (mulai dari `last_position`). Surah yang punya tag menampilkan penanda `• N tag`.
-- Tekan `T` saat awal ayat dimulai; tekan `Shift+T` untuk menandai bagian lain di ayat yang sama (mis. tengah ayat). Tag langsung tersimpan.
-- Klik baris tag, tombol `Tag <`/`Tag >`, atau `↑`/`↓` untuk lompat.
-- Penanda tag di seek bar bisa diklik-lalu-digeser ke kiri/kanan untuk mengatur waktu mulainya (tahan `Shift` saat menggeser untuk gerakan halus 0,1×). Klik penanda tanpa menggeser = lompat ke tag itu sekaligus memilihnya. Tag terpilih juga bisa digeser dengan `Alt+←`/`Alt+→` per 50 ms (`Alt+Shift+←`/`Alt+Shift+→` per 10 ms). Perubahan langsung disimpan; loop yang aktif ikut menyesuaikan.
-- Tombol `Edit` / `Hapus` di baris tag untuk mengubah catatan, nomor ayat, waktu mulai, atau menghapus tag (dengan konfirmasi).
-- Tombol `Pengaturan` di baris kontrol membuka dialog pengaturan untuk mengganti bahasa antarmuka (Indonesia/English) dan tema; `Esc` atau tombol `Tutup`/`Close` menutupnya, dan selama dialog terbuka hotkey lain tidak aktif.
-- Tombol `?` di baris kontrol membuka daftar hotkey; mengetik di kolom teks (cari, catatan, form) tidak memicu hotkey.
+What is not translated: surah names, the translation text and its credit lines, the languages' own names in dropdowns (`Indonesia`, `English`), and the `Pemutar Al-Quran` brand (window title and error/hint screens).
 
-### Hotkey
+<p align="center">
+  <img src="docs/images/ui-english.jpg" width="88%" alt="English UI with the Settings dialog: Interface language English and Theme Dark; the translation panel below still uses the selected translation language (Indonesian)">
+  <br>
+  <sub>English UI with the <b>Settings</b> dialog — the translation language in the bottom panel stays separate (here still Indonesian).</sub>
+</p>
 
-| Tombol | Aksi |
+Adding a new UI language takes one new `const Strings` in `src/i18n.rs` (the compiler checks that every text field is filled) plus one entry in `LANGUAGES` (`code`, native name, `&Strings`); the first entry is the default. All UI text is read from the active language's `Strings`, so no other code needs touching.
+
+## Usage
+
+- Click a surah in the left panel to open and play it (starting from `last_position`). Surahs with tags show a `• N tags` marker.
+- Press `T` when an ayah begins; press `Shift+T` to tag another part of the same ayah (e.g. mid-ayah). Tags are saved immediately.
+- Click a tag row, the `Tag <`/`Tag >` buttons, or `↑`/`↓` to jump.
+- Tag markers on the seek bar can be clicked-and-dragged left/right to adjust their start time (hold `Shift` while dragging for 0.1× fine motion). Clicking a marker without dragging jumps to that tag and selects it. The selected tag can also be nudged with `Alt+←`/`Alt+→` by 50 ms (`Alt+Shift+←`/`Alt+Shift+→` by 10 ms). Changes save immediately; an active loop follows along.
+- The `Edit` / `Delete` buttons on a tag row change its note, ayah number, or start time, or delete the tag (with confirmation).
+- The `Settings` button in the controls row opens the settings dialog (interface language and theme); `Esc` or `Close` (Indonesian: `Tutup`) closes it, and other hotkeys are disabled while it is open.
+- The `?` button in the controls row opens the hotkey list; typing in a text field (search, note, form) never triggers hotkeys.
+
+### Hotkeys
+
+| Key | Action |
 |---|---|
-| Space | putar / jeda (saat video selesai: putar ulang dari awal) |
-| ← / → | mundur / maju 5 detik |
-| Shift+← / Shift+→ | mundur / maju 1 detik |
-| Alt+← / Alt+→ | geser waktu mulai tag terpilih 50 ms ke kiri / kanan |
-| Alt+Shift+← / Alt+Shift+→ | geser halus waktu mulai tag terpilih 10 ms ke kiri / kanan |
-| , / . | frame mundur / maju (jeda dulu) |
-| ↑ / ↓ | tag sebelumnya / berikutnya |
-| T | tandai ayat berikutnya di posisi sekarang |
-| Shift+T | tandai bagian lain ayat ini (nomor ayat sama) |
-| L | loop segmen tag aktif (nyala / mati) |
-| Delete / Backspace | hapus tag terpilih (dengan konfirmasi) |
-| F / F11 | layar penuh |
-| Esc | keluar layar penuh / tutup dialog |
-| M | bisu / suara |
-| [ / ] | kecepatan turun / naik |
-| ? | daftar hotkey (bisa juga lewat tombol `?` di baris kontrol) |
+| Space | play / pause (at the end of the video: replay from the start) |
+| ← / → | seek back / forward 5 seconds |
+| Shift+← / Shift+→ | seek back / forward 1 second |
+| Alt+← / Alt+→ | nudge the selected tag's start 50 ms left / right |
+| Alt+Shift+← / Alt+Shift+→ | fine-nudge the selected tag's start 10 ms left / right |
+| , / . | step one frame back / forward (pauses first) |
+| ↑ / ↓ | previous / next tag |
+| T | tag the next ayah at the current position |
+| Shift+T | tag another part of this ayah (same ayah number) |
+| L | loop the active tag's segment (on / off) |
+| Delete / Backspace | delete the selected tag (with confirmation) |
+| F / F11 | fullscreen |
+| Esc | exit fullscreen / close dialog |
+| M | mute / unmute |
+| [ / ] | speed down / up |
+| ? | hotkey list (also via the `?` button in the controls row) |
 
 ### Loop
 
-Panel `Loop:` di bawah kontrol:
+The `Loop:` panel under the controls:
 
-- **Mati** — loop nonaktif.
-- **Segmen ini** — mengulang dari tag aktif sampai tag berikutnya (atau akhir video). Saat lompat ke tag lain, loop mengikuti tag itu. Hotkey `L` menyalakan/mematikan mode ini.
-- **Rentang** — mengulang dari tag `dari` sampai sebelum tag `sampai`, atau sampai `Akhir video` (mis. satu ayat penuh, beberapa ayat, setengah ayat, atau antar dua tag). Seek/lompat ke luar rentang mematikan loop.
-- Pilihan ulangan `∞`, `1×`, `3×`, `5×`, `10×`: **`N×` berarti bagian itu diputar penuh N kali, lalu putaran lanjut normal melewati batas akhir**; mode loop otomatis kembali ke `Mati` dengan pesan `Loop selesai (N×)`, mis. `Loop selesai (3×)`. Indikator di dekat timeline memakai bentuk yang sama, mis. `Loop: #2 -> #3 3×`.
+- **Off** (Indonesian: `Mati`) — no loop.
+- **This segment** (`Segmen ini`) — repeats from the active tag to the next tag (or the end of the video). When you jump to another tag, the loop follows that tag. Hotkey `L` toggles this mode.
+- **Range** (`Rentang`) — repeats from the `from` tag until before the `to` tag, or until `End of video` (e.g. one whole ayah, several ayahs, half an ayah, or between any two tags). Seeking or jumping outside the range turns the loop off.
+- Repeat choices `∞`, `1×`, `3×`, `5×`, `10×`: **`N×` means the segment plays in full N times, then playback continues normally past the end**; the loop mode automatically returns to Off with the message `Loop selesai (N×)` / `Loop finished (N×)` — e.g. `Loop finished (3×)`. The indicator near the timeline uses the same form, e.g. `Loop: #2 -> #3 3×`.
 
-### Layar penuh
+### Fullscreen
 
-`F`, `F11`, atau tombol `Layar penuh` membuat jendela tanpa bingkai selebar monitor utama (menutupi taskbar) dan menyembunyikan panel kiri/kanan; `Esc` mengembalikan bingkai, posisi, ukuran, dan panel seperti sebelumnya. Ini emulasi borderless (`Decorations(false)` + `AlwaysOnTop` + ukuran monitor), bukan mode fullscreen OS, karena `ViewportCommand::Fullscreen` pada eframe/winit 0.38.1 berhenti menampilkan frame di mesin target. Pada susunan banyak monitor, layar penuh mengisi monitor utama.
+`F`, `F11`, or the `Fullscreen` button makes a borderless window covering the primary monitor (over the taskbar) and hides the left/right panels; `Esc` restores the frame, position, size, and panels exactly as before. This is borderless emulation (`Decorations(false)` + `AlwaysOnTop` + monitor size), not OS fullscreen mode, because `ViewportCommand::Fullscreen` in eframe/winit 0.38.1 stops presenting frames on the target machine. On multi-monitor setups, fullscreen fills the primary monitor.
 
-## Tag & data
+## Tags & data
 
-Struktur data di folder data root:
+Data layout inside the data root folder:
 
 ```
 <root>/
-├─ Al-Quran/        video per surah (tidak diubah aplikasi)
-├─ tags/NNN.json    tag + posisi terakhir per surah (dibuat otomatis)
-└─ settings.json    volume, mute, speed, last_surah, theme, translation_lang, ui_lang (dibuat otomatis)
+├─ Al-Quran/        per-surah videos (never modified by the app)
+├─ tags/NNN.json    tags + last position per surah (created automatically)
+└─ settings.json    volume, mute, speed, last_surah, theme, translation_lang, ui_lang (created automatically)
 ```
 
-Contoh `tags/002.json`:
+Example `tags/002.json`:
 
 ```json
 {
@@ -228,12 +232,12 @@ Contoh `tags/002.json`:
 }
 ```
 
-- `start` dalam detik (dibulatkan 3 desimal); `ayah` hanya label — beberapa tag boleh memakai nomor ayat yang sama (mis. awal dan tengah ayat); `note` opsional, maks. 40 karakter.
-- Batas akhir segmen sebuah tag = waktu mulai tag berikutnya; tag terakhir sampai akhir video.
-- `last_position` disimpan saat jeda, ganti surah, dan saat aplikasi ditutup. Saat surah dibuka, video mulai dari `last_position` bila nilainya ≥ 1 detik dan < durasi − 1; selain itu (termasuk posisi di detik terakhir atau melebihi durasi video) mulai dari 0.
-- File tag yang rusak tidak membuat aplikasi crash: panel tag menampilkan peringatan dan daftar mulai kosong; saat penyimpanan pertama berhasil, file lama dicadangkan ke `NNN.json.bak` lalu ditimpa, dan peringatan hilang.
+- `start` is in seconds (rounded to 3 decimals); `ayah` is just a label — several tags may use the same ayah number (e.g. start and middle of an ayah); `note` is optional, max. 40 characters.
+- A tag's segment ends where the next tag starts; the last tag runs to the end of the video.
+- `last_position` is saved on pause, on switching surahs, and on app exit. When a surah is opened, playback starts from `last_position` if it is ≥ 1 second and < duration − 1; otherwise (including a position in the final second or beyond the video duration) it starts from 0.
+- A corrupt tag file never crashes the app: the tag panel shows a warning and starts with an empty list; on the first successful save the old file is backed up to `NNN.json.bak`, then overwritten, and the warning disappears.
 
-Contoh `settings.json`:
+Example `settings.json`:
 
 ```json
 {
@@ -247,51 +251,49 @@ Contoh `settings.json`:
 }
 ```
 
-Saat aplikasi dibuka, surah terakhir (`last_surah`) dimuat dalam keadaan jeda di `last_position`-nya.
+When the app opens, the last surah (`last_surah`) is loaded paused at its `last_position`.
 
-## Menjalankan dari sumber
+## Running from source
 
-### Kebutuhan
+### Requirements
 
 - Windows 10/11 x64.
-- Rust (toolchain MSVC) 1.99+ (hanya bila ingin build dari sumber).
-- Video murottal milikmu sendiri di folder `Al-Quran/` — **tidak disertakan di repo**, lihat [Bring Your Own Videos](#bring-your-own-videos).
-- `libmpv-2.dll` (lihat di bawah; juga tidak disertakan di repo).
+- Rust (MSVC toolchain) 1.99+ (only when building from source).
+- Your own recitation videos in an `Al-Quran/` folder — **not included in this repo**, see [Bring Your Own Videos](#bring-your-own-videos).
+- `libmpv-2.dll` (see below; also not included in this repo).
 
 ### Bring Your Own Videos
 
-Repo ini hanya berisi kode aplikasi dan terjemahan; **file video tidak ikut**. Pakai video
-murottal pilihanmu sendiri: siapkan satu folder, taruh `quran-player.exe`, `libmpv-2.dll`,
-dan folder `Al-Quran/` berisi video di dalamnya:
+This repo only carries the application code and translations; **video files are not included**. Use your own recitation videos: prepare one folder and put `quran-player.exe`, `libmpv-2.dll`, and an `Al-Quran/` folder with the videos inside it:
 
 ```
 D:\Quran\
-├─ quran-player.exe        ← dari dist\ (atau hasil cargo build --release)
-├─ libmpv-2.dll            ← disalin ke sini juga
-├─ Al-Quran\               ← taruh videomu di sini (tidak diubah aplikasi)
+├─ quran-player.exe        ← from dist\ (or cargo build --release)
+├─ libmpv-2.dll            ← copied here too
+├─ Al-Quran\               ← put your videos here (never modified by the app)
 │  ├─ 001 Surah Al Fatiha ... .mp4
 │  ├─ 002 Surah Al Baqara ... .mp4
 │  └─ …
-└─ tags\ , settings.json   ← dibuat otomatis di folder ini
+└─ tags\ , settings.json   ← created automatically in this folder
 ```
 
-- **Penamaan file**: diawali 3 digit nomor surah (001–114), diikuti nama apa saja, ekstensi
-  `.mp4` — mis. `001 Surah Al Fatiha with Tajweed by Mishary Al Afasy (iRecite).mp4`.
-  File lain di folder diabaikan; surah yang filenya tidak ada tampil abu-abu di daftar surah.
-- **Format**: MP4 (H.264 + AAC). File tidak diubah aplikasi.
-- **Pencarian folder data**: `quran-player.exe` mencari folder `Al-Quran/` di folder
-  dirinya sendiri, lalu folder induknya, lalu folder induk-induknya; yang pertama
-  ditemukan menjadi data root (tempat `tags/` dan `settings.json` dibuat). Bisa juga
-  ditentukan manual lewat `--data <folder>` atau env `QURAN_DATA_DIR`.
-- Semua isi `Al-Quran/` diabaikan git; hanya `Al-Quran/README.md` yang dilacak.
+- **File naming**: starts with the 3-digit surah number (001–114), followed by any name, with a
+  `.mp4` extension — e.g. `001 Surah Al Fatiha with Tajweed by Mishary Al Afasy (iRecite).mp4`.
+  Other files in the folder are ignored; surahs without a file are shown greyed out in the surah list.
+- **Format**: MP4 (H.264 + AAC). Files are never modified by the app.
+- **Data folder lookup**: `quran-player.exe` looks for an `Al-Quran/` folder in its own folder,
+  then the parent folder, then the grandparent folder; the first one found becomes the data root
+  (where `tags/` and `settings.json` are created). You can also set it explicitly with
+  `--data <folder>` or the `QURAN_DATA_DIR` environment variable.
+- Everything inside `Al-Quran/` is git-ignored; only `Al-Quran/README.md` is tracked.
 
-### Menyiapkan libmpv-2.dll
+### Preparing libmpv-2.dll
 
-1. Unduh rilis `shinchiro/mpv-winbuild-cmake` tanggal **20261210**, asset `mpv-dev-x86_64-20261210-git-afd386480c.7z`.
-2. Ekstrak dengan 7-Zip (arsip 7z; `tar` bawaan Windows tidak bisa).
-3. Salin `libmpv-2.dll` ke root proyek (sebelah `Cargo.toml`). File ini tidak masuk git. Saat build, `build.rs` menyalinnya ke folder exe; `scripts/make-dist.ps1` menyalinnya ke `dist/`.
+1. Download the `shinchiro/mpv-winbuild-cmake` release dated **20261210**, asset `mpv-dev-x86_64-20261210-git-afd386480c.7z`.
+2. Extract it with 7-Zip (7z archive; Windows' built-in `tar` cannot read it).
+3. Copy `libmpv-2.dll` to the project root (next to `Cargo.toml`). It is not tracked by git. During a build, `build.rs` copies it next to the exe; `scripts/make-dist.ps1` copies it into `dist/`.
 
-### Menjalankan
+### Running
 
 ```
 cargo run
@@ -299,50 +301,50 @@ cargo run -- --data D:\folder\data
 set QURAN_DATA_DIR=D:\folder\data && cargo run
 ```
 
-Folder data root dicari berurutan: argumen `--data <folder>`, env `QURAN_DATA_DIR`, folder exe, folder induk exe, folder induk-induk exe (dev: `target/debug` → root proyek), lalu folder proyek. Root harus berisi folder `Al-Quran/`.
+The data root is searched in order: the `--data <folder>` argument, the `QURAN_DATA_DIR` env var, the exe folder, the exe's parent folder, the exe's grandparent folder (dev: `target/debug` → project root), then the project folder. The root must contain an `Al-Quran/` folder.
 
-### Build rilis dan paket distribusi
+### Release build and distribution package
 
 ```
 cargo build --release
 ```
 
-Hasil: `target/release/quran-player.exe` (plus `libmpv-2.dll` yang disalin `build.rs`).
+Output: `target/release/quran-player.exe` (plus the `libmpv-2.dll` copied by `build.rs`).
 
-Untuk paket distribusi:
+For a distribution package:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\make-dist.ps1
 ```
 
-Skrip menjalankan `cargo build --release`, membuat `dist/`, lalu menyalin `quran-player.exe` dan `libmpv-2.dll` ke dalamnya. Letakkan `dist/` di root proyek (sebelah `Al-Quran/`) agar `dist/quran-player.exe` menemukan data lewat folder induknya; atau jalankan dengan `--data <root>`.
+The script runs `cargo build --release`, creates `dist/`, and copies `quran-player.exe` and `libmpv-2.dll` into it. Keep `dist/` in the project root (next to `Al-Quran/`) so `dist/quran-player.exe` finds the data via its parent folder; or run it with `--data <root>`.
 
-## Struktur repositori
+## Repository structure
 
 ```
 <repo>/
-├─ src/                     kode aplikasi (Rust, egui + libmpv)
-├─ data/terjemahan/         languages.json + <kode>/NNN.json (terjemahan per bahasa & surah)
-├─ Al-Quran/README.md       petunjuk Bring Your Own Videos (isinya tidak dilacak git)
-├─ tests/                   tes integrasi libmpv
-├─ scripts/make-dist.ps1    pembuat paket dist/
-├─ docs/                    desain, rencana, ikon, gambar README
-├─ build.rs                 menyalin libmpv-2.dll + membuat tabel embed terjemahan
+├─ src/                     application code (Rust, egui + libmpv)
+├─ data/terjemahan/         languages.json + <code>/NNN.json (translations per language & surah)
+├─ Al-Quran/README.md       Bring Your Own Videos notes (the folder's contents are not tracked)
+├─ tests/                   libmpv integration tests
+├─ scripts/make-dist.ps1    dist/ package builder
+├─ docs/                    design, plans, brand, README images
+├─ build.rs                 copies libmpv-2.dll + generates the embedded translation tables
 └─ Cargo.toml
 ```
 
-## Tes
+## Tests
 
 ```
 cargo test
 ```
 
-121 tes otomatis: 113 unit test (tags, surahs, paths, settings, theme, looping, timefmt, translation, render, player, i18n, app) dan 8 tes integrasi libmpv (butuh `libmpv-2.dll` dan video 001 di `Al-Quran/`).
+121 automated tests: 113 unit tests (tags, surahs, paths, settings, theme, looping, timefmt, translation, render, player, i18n, app) and 8 libmpv integration tests (they need `libmpv-2.dll` and video 001 in `Al-Quran/`).
 
-## Kredit & lisensi
+## Credits & licence
 
-- **Terjemahan Indonesia**: Kementerian Agama RI melalui QuranEnc, edisi `indonesian_affairs` v1.0.1; data diambil dari quran-json (<https://quran-json.risanb.com/>). Disebarkan ulang apa adanya sesuai ketentuan QuranEnc (tanpa mengubah teks, dengan kredit dan versi).
-- **Terjemahan Inggris**: Noor International Center melalui QuranEnc, edisi `english_saheeh` v1.1.2. Disebarkan ulang apa adanya sesuai ketentuan QuranEnc (tanpa mengubah teks, dengan kredit dan versi).
-- **Mesin putar**: [mpv/libmpv](https://mpv.io/). `libmpv-2.dll` tidak disertakan di repo; unduh sendiri sesuai bagian di atas.
-- **UI & render**: [egui/eframe](https://github.com/emilk/egui) (MIT/Apache-2.0) dan [glow](https://github.com/grovesNL/glow).
-- **Video murottal**: tidak disertakan di repo; letakkan file milikmu sendiri di `Al-Quran/`.
+- **Indonesian translation**: Kementerian Agama RI via QuranEnc, edition `indonesian_affairs` v1.0.1; data from quran-json (<https://quran-json.risanb.com/>). Redistributed verbatim under QuranEnc's terms (no text changes, credit and version included).
+- **English translation**: Noor International Center via QuranEnc, edition `english_saheeh` v1.1.2. Redistributed verbatim under QuranEnc's terms (no text changes, credit and version included).
+- **Playback engine**: [mpv/libmpv](https://mpv.io/). `libmpv-2.dll` is not included in this repo; download it yourself as described above.
+- **UI & rendering**: [egui/eframe](https://github.com/emilk/egui) (MIT/Apache-2.0) and [glow](https://github.com/grovesNL/glow).
+- **Recitation videos**: not included in this repo; put your own files in `Al-Quran/`.
