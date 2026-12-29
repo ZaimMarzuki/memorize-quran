@@ -29,7 +29,7 @@ const TOAST_DURATION: Duration = Duration::from_secs(3);
 
 /// Product name shown on the placeholder and error screens; kept in the
 /// original language in every UI language (same as the window title).
-const BRAND: &str = "Pemutar Al-Quran";
+const BRAND: &str = "Memorize Quran";
 
 /// Playback speeds offered by the speed ComboBox and the `[` / `]` hotkeys.
 const SPEED_OPTIONS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
@@ -2374,19 +2374,26 @@ impl App {
             .default_size(210.0)
             .show(ui, |ui| {
                 // Title row: "Surah" heading with the settings gear at the
-                // top-left corner of the window (end of this panel's header).
-                ui.horizontal(|ui| {
-                    ui.heading(strings.surah_heading);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if Self::settings_icon_button(ui)
-                            .on_hover_text(strings.settings_button)
-                            .clicked()
-                        {
-                            self.show_settings = !self.show_settings;
-                            self.show_help = false;
-                        }
-                    });
-                });
+                // top-left corner of the window. A fixed-height row with
+                // `Align::Center` keeps the heading and the gear button on the
+                // same vertical centre line.
+                let row_width = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(row_width, 30.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.heading(strings.surah_heading);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if Self::settings_icon_button(ui)
+                                .on_hover_text(strings.settings_button)
+                                .clicked()
+                            {
+                                self.show_settings = !self.show_settings;
+                                self.show_help = false;
+                            }
+                        });
+                    },
+                );
                 ui.add(
                     egui::TextEdit::singleline(&mut self.search)
                         .hint_text(strings.surah_search_hint)

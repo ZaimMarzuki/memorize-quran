@@ -129,7 +129,7 @@ Bahasa terjemahan ini terpisah dari bahasa antarmuka aplikasi (lihat [Bahasa ant
 
 ## Tema
 
-Tema dipilih di dialog **Pengaturan**, yang dibuka lewat tombol `Pengaturan` di baris kontrol (di bawah seek bar, di antara `Layar penuh` dan `?`). Dialog ini berisi **Bahasa antarmuka** dan **Tema**. Tema langsung berganti saat dipilih dan tersimpan di `settings.json` lewat field `theme`:
+Tema dipilih di dialog **Pengaturan**, yang dibuka lewat tombol ikon gerigi (tooltip `Pengaturan`) di atas panel **Surah** — pojok kiri atas jendela. Dialog ini berisi **Bahasa antarmuka** dan **Tema**. Tema langsung berganti saat dipilih dan tersimpan di `settings.json` lewat field `theme`:
 
 - **Gelap** (`"dark"`, bawaan) — tampilan gelap standar.
 - **Terang** (`"light"`) — tampilan terang standar.
@@ -150,12 +150,12 @@ File `settings.json` lama yang belum punya `"theme"` tetap dimuat dan memakai te
 
 Dialog **Pengaturan** juga berisi pilihan bahasa antarmuka: **Indonesia** (bawaan) dan **English**. Begitu bahasa diganti, seluruh teks antarmuka langsung berganti tanpa restart — label panel, tombol, tooltip, jendela bantuan hotkey, dialog, toast, dan pesan kesalahan/validasi (termasuk nama tema, mis. Gelap/Terang ↔ Dark/Light). Pilihan tersimpan di `settings.json` lewat field `ui_lang` (`"id"` atau `"en"`); file lama tanpa field itu dimuat sebagai `"id"`. Kode yang tidak dikenal jatuh kembali ke Indonesia dan nilai tersimpannya dibetulkan.
 
-Yang tidak ikut diterjemahkan: nama surah, isi terjemahan beserta baris kreditnya, nama asli bahasa di daftar pilihan (`Indonesia`, `English`), dan merek `Pemutar Al-Quran` (judul jendela serta layar error/petunjuk).
+Yang tidak ikut diterjemahkan: nama surah, isi terjemahan beserta baris kreditnya, nama asli bahasa di daftar pilihan (`Indonesia`, `English`), dan merek `Memorize Quran` (judul jendela serta layar error/petunjuk).
 
 <p align="center">
-  <img src="docs/images/ui-english.jpg" width="88%" alt="Antarmuka bahasa Inggris dengan dialog Settings: Interface language English dan Theme Dark; panel terjemahan di bawah tetap memakai bahasa terjemahan yang dipilih (Indonesia)">
+  <img src="docs/images/ui-english.jpg" width="88%" alt="Antarmuka bahasa Inggris: panel Surah dengan tombol gerigi di pojok kiri atas, judul Verse 2, terjemahan Inggris, dan kontrol berbahasa Inggris">
   <br>
-  <sub>Antarmuka bahasa Inggris dengan dialog <b>Settings</b> — bahasa terjemahan di panel bawah tetap terpisah (di sini masih Indonesia).</sub>
+  <sub>Antarmuka bahasa Inggris dan terjemahan Inggris — bahasa terjemahan di panel bawah dipilih terpisah dari bahasa antarmuka.</sub>
 </p>
 
 Menambah bahasa antarmuka baru cukup dengan satu `const Strings` baru di `src/i18n.rs` (kompilator memastikan semua field teks terisi) lalu satu entri di `LANGUAGES` (`code`, nama asli, `&Strings`); entri pertama adalah bahasa bawaan. Semua teks UI diambil dari `Strings` bahasa aktif, jadi tidak ada teks UI yang perlu diubah di tempat lain.
@@ -167,7 +167,7 @@ Menambah bahasa antarmuka baru cukup dengan satu `const Strings` baru di `src/i1
 - Klik baris tag, tombol `Tag <`/`Tag >`, atau `↑`/`↓` untuk lompat.
 - Penanda tag di seek bar bisa diklik-lalu-digeser ke kiri/kanan untuk mengatur waktu mulainya (tahan `Shift` saat menggeser untuk gerakan halus 0,1×). Klik penanda tanpa menggeser = lompat ke tag itu sekaligus memilihnya. Tag terpilih juga bisa digeser dengan `Alt+←`/`Alt+→` per 50 ms (`Alt+Shift+←`/`Alt+Shift+→` per 10 ms). Perubahan langsung disimpan; loop yang aktif ikut menyesuaikan.
 - Tombol `Edit` / `Hapus` di baris tag untuk mengubah catatan, nomor ayat, waktu mulai, atau menghapus tag (dengan konfirmasi).
-- Tombol `Pengaturan` di baris kontrol membuka dialog pengaturan untuk mengganti bahasa antarmuka (Indonesia/English) dan tema; `Esc` atau tombol `Tutup`/`Close` menutupnya, dan selama dialog terbuka hotkey lain tidak aktif.
+- Tombol ikon gerigi di atas panel Surah (pojok kiri atas) membuka dialog pengaturan untuk mengganti bahasa antarmuka (Indonesia/English) dan tema; `Esc` atau tombol `Tutup`/`Close` menutupnya, dan selama dialog terbuka hotkey lain tidak aktif.
 - Tombol `?` di baris kontrol membuka daftar hotkey; mengetik di kolom teks (cari, catatan, form) tidak memicu hotkey.
 
 ### Hotkey
